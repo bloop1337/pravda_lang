@@ -98,6 +98,8 @@ struct Ast_Node {
 		AST_STRING,
 		AST_FUN_CALL,
 		AST_VAR_REF,
+		AST_FUN,
+		AST_FUN_VAR,
 	} kind;
 	union {
 
@@ -141,12 +143,25 @@ struct Ast_Node {
 
 		struct AST_FUN_CALL {
 			owned_utf8_string id;
-			Ast_Node* args_block;
+			Ast_Node *args_block;
 		} AST_FUN_CALL;
 	
 		struct AST_VAR_REF {
 			owned_utf8_string id;
 		} AST_VAR_REF;
+	
+		struct AST_FUN_VAR {
+			owned_utf8_string id;
+			Ast_Node *type;
+		} AST_FUN_VAR;
+
+		struct AST_FUN {
+			owned_utf8_string id;
+
+			Ast_Node *type;
+			Ast_Node *args;
+			Ast_Node *body;
+		} AST_FUN;
 
 	} as;
 };
@@ -199,8 +214,12 @@ static Ast_Node *parser_parse_type(Token_Stack_Iter *iter, const char *path, utf
 static Ast_Node *parser_parse_expr(int min_bp, Token_Stack_Iter *iter, const char *path, utf8_string code);
 static Ast_Node *parser_parse_str(Token_Stack_Iter *iter, const char *path, utf8_string code);
 
-static Ast_Node *parser_parse_fargs(Token_Stack_Iter *iter, const char *path, utf8_string code);
+static Ast_Node *parser_parse_args(Token_Stack_Iter *iter, const char *path, utf8_string code);
+
 static Ast_Node *parser_parse_fcall(Token_Stack_Iter *iter, const char *path, utf8_string code);
+static Ast_Node *parser_parse_func(Token_Stack_Iter *iter, const char *path, utf8_string code);
+static Ast_Node *parser_parse_fargs(Token_Stack_Iter *iter, const char *path, utf8_string code);
+static Ast_Node *parser_parse_fbody(Token_Stack_Iter *iter, const char *path, utf8_string code);
 
 static void ast_node_free(Ast_Node *node);
 
@@ -664,6 +683,22 @@ ast_node_print(Ast_Node *node, int level)
 			printf("%*sссылка на переменную: '%s'\n", level*4, " ", data.id.str);
 			break;
 		}
+		case AST_FUN: {
+			struct AST_FUN data = node->as.AST_FUN;
+			struct AST_BLOCK args = data.args->as.AST_BLOCK;
+			printf("%*s функция: %s(", level*4, " ", data.id.str);
+			
+			for (size_t i = 0; i < args.size; ++i) {
+				struct AST_FUN_VAR var = args.block[i]->as.AST_FUN_VAR;
+				printf("%s: %s, ", var.id.str, Type_Names[var.type->as.AST_TYPE.type]);
+			}
+			printf("): %s\n", Type_Names[data.type->as.AST_TYPE.type]);
+
+			ast_node_print(data.body, level+1);
+			break;
+		}
+		case AST_FUN_VAR: // обработанно в AST_FUN
+			break;
 	}
 }
 
@@ -733,6 +768,10 @@ parser_proc(Token_Stack *tokens, const char *path, utf8_string code)
 				ast_node_block_push_back(root, parser_parse_id(&iter, path, code));
 				stack_iter_next(&iter);
 				stack_iter_accept(&iter, TOKEN_SEMICOLON, path, code);
+				break;
+			case TOKEN_KEYWORD_FN:
+				ast_node_block_push_back(root, parser_parse_func(&iter, path, code));
+				stack_iter_accept(&iter, TOKEN_KEYWORD_END, path, code);
 				break;
 			default:
 				error_code_fmt("Неожиданный токен: '%s'", (Err_Info){ path, code, iter.current->line, iter.current->colm}, Token_Names[iter.current->type]);
@@ -965,7 +1004,7 @@ parser_parse_val(Token_Stack_Iter *iter, const char *path, utf8_string code)
 }
 
 static Ast_Node *
-parser_parse_fargs(Token_Stack_Iter *iter, const char *path, utf8_string code)
+parser_parse_args(Token_Stack_Iter *iter, const char *path, utf8_string code)
 {	
 	stack_iter_check(iter, TOKEN_LEFT_BRACKET, path, code);
 	Ast_Node *res = AST_NODE_NEW(AST_BLOCK, 0);
@@ -992,10 +1031,91 @@ parser_parse_fcall(Token_Stack_Iter *iter, const char *path, utf8_string code)
 	stack_iter_next(iter);
 
 	stack_iter_check(iter, TOKEN_LEFT_BRACKET, path, code);
-	Ast_Node *args = parser_parse_fargs(iter, path, code);
+	Ast_Node *args = parser_parse_args(iter, path, code);
 //	stack_iter_accept(iter, TOKEN_RIGHT_BRACKET, path, code);
 
 	return AST_NODE_NEW(AST_FUN_CALL, id, args);
+}
+
+
+static Ast_Node *
+parser_parse_fargs(Token_Stack_Iter *iter, const char *path, utf8_string code)
+{
+	stack_iter_accept(iter, TOKEN_LEFT_BRACKET, path, code);
+
+	Ast_Node *args = AST_NODE_NEW(AST_BLOCK, 0);
+	ast_node_block(args, 1);
+
+	while (iter->current->type != TOKEN_RIGHT_BRACKET) {
+		stack_iter_check(iter, TOKEN_IDENTIFIER, path, code);
+		owned_utf8_string id = iter->current->content;
+	
+		stack_iter_next(iter);
+		stack_iter_accept(iter, TOKEN_COLON, path, code);
+
+		Ast_Node *type = parser_parse_type(iter, path, code);
+
+		ast_node_block_push_back(args, AST_NODE_NEW(AST_FUN_VAR, id, type));
+		stack_iter_next(iter);
+		
+		if (iter->current->type != TOKEN_RIGHT_BRACKET)
+			stack_iter_accept(iter, TOKEN_COMMA, path, code);
+	}
+	return args;
+}
+
+static Ast_Node *
+parser_parse_fbody(Token_Stack_Iter *iter, const char *path, utf8_string code)
+{
+
+	Ast_Node *body = AST_NODE_NEW(AST_BLOCK, 0);
+	ast_node_block(body, 1);
+
+	while (iter->current->type != TOKEN_KEYWORD_END) {
+
+		switch (iter->current->type) {
+			case TOKEN_KEYWORD_LET: {
+				ast_node_block_push_back(body, parser_parse_let(iter, path, code));	
+				stack_iter_next(iter);
+				stack_iter_accept(iter, TOKEN_SEMICOLON, path, code);
+				break;
+			}
+			case TOKEN_KEYWORD_RETURN: {
+				ast_node_block_push_back(body, parser_parse_ret(iter, path, code));
+				stack_iter_next(iter);
+				stack_iter_accept(iter, TOKEN_SEMICOLON, path, code);
+				break;
+			}	
+			default: {
+			//	error_code_fmt("Неизвестный токен в теле функции: %s", 
+			//		(Err_Info){ path, code, iter->current->line, iter->current->colm},
+			//		Token_Names[iter->current->type]
+			//	);	
+				break;
+			}
+		}
+	}
+	return body;
+}
+
+static Ast_Node *
+parser_parse_func(Token_Stack_Iter *iter, const char *path, utf8_string code)
+{
+	stack_iter_accept(iter, TOKEN_KEYWORD_FN, path, code);	
+	stack_iter_check(iter, TOKEN_IDENTIFIER, path, code);
+
+	owned_utf8_string id = iter->current->content;
+	stack_iter_next(iter);
+	Ast_Node *args = parser_parse_fargs(iter, path, code);
+	stack_iter_accept(iter, TOKEN_RIGHT_BRACKET, path, code);
+	stack_iter_accept(iter, TOKEN_COLON, path, code);
+
+	Ast_Node *type = parser_parse_type(iter, path, code);
+	stack_iter_accept(iter, TOKEN_IDENTIFIER, path, code);
+
+	Ast_Node *body = parser_parse_fbody(iter, path, code);
+	
+	return AST_NODE_NEW(AST_FUN, id, type, args, body);
 }
 
 static void
@@ -1051,6 +1171,20 @@ ast_node_free(Ast_Node *node)
 		case AST_VAR_REF: {
 			struct AST_VAR_REF data = node->as.AST_VAR_REF;
 			free_owned_utf8_string(&data.id);
+			break;
+		}
+		case AST_FUN: {
+			struct AST_FUN data = node->as.AST_FUN;
+			free_owned_utf8_string(&data.id);
+			ast_node_free(data.type);
+			ast_node_free(data.args);
+			ast_node_free(data.body);
+			break;
+		}
+		case AST_FUN_VAR: {
+			struct AST_FUN_VAR data = node->as.AST_FUN_VAR;
+			free_owned_utf8_string(&data.id);
+			ast_node_free(data.type);
 			break;
 		}
 

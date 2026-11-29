@@ -105,7 +105,7 @@ void test_parser_case_0() {
 
 	struct Ast_Node *root = parser_proc(&stack, "тест", code);
 	
-	struct AST_BLOCK data = root->data.AST_BLOCK;
+	struct AST_BLOCK data = root->as.AST_BLOCK;
 	assert(data.block[0]->kind == AST_NUMBER && "Тест провален, ожидался тип ЧИСЛО");
 	assert(data.size == 1 && "Тест провален, ожидался размер равный 1");
 
