@@ -693,6 +693,7 @@ ast_node_print(Ast_Node *node, int level)
 				printf("%s: %s, ", var.id.str, Type_Names[var.type->as.AST_TYPE.type]);
 			}
 			printf("): %s\n", Type_Names[data.type->as.AST_TYPE.type]);
+			printf("%*sтело:\n", (1+level)*4, " ");
 
 			ast_node_print(data.body, level+1);
 			break;
@@ -1085,13 +1086,13 @@ parser_parse_fbody(Token_Stack_Iter *iter, const char *path, utf8_string code)
 				stack_iter_next(iter);
 				stack_iter_accept(iter, TOKEN_SEMICOLON, path, code);
 				break;
-			}	
+			}
 			default: {
-			//	error_code_fmt("Неизвестный токен в теле функции: %s", 
-			//		(Err_Info){ path, code, iter->current->line, iter->current->colm},
-			//		Token_Names[iter->current->type]
-			//	);	
-				break;
+				error_code_fmt("Неизвестный токен в теле функции: %s", 
+					(Err_Info){ path, code, iter->current->line, iter->current->colm},
+					Token_Names[iter->current->type]
+				);	
+			break;
 			}
 		}
 	}
