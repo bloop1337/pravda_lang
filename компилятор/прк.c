@@ -873,16 +873,27 @@ r_binding_power(Token_Type type)
 static Ast_Node *
 parser_parse_expr(int min_bp, Token_Stack_Iter *iter, const char *path, utf8_string code)
 {	
-	if (iter->current->type != TOKEN_IDENTIFIER && iter->current->type != TOKEN_INT)
-		error_code("Ожидалась константа или идентификатор.", (Err_Info){path, code, iter->current->line, iter->current->colm});
 	
 	Ast_Node *lhs = NULL;
-	if (iter->current->type == TOKEN_IDENTIFIER) {
-		lhs = parser_parse_id(iter, path, code);
-	} else {
-		lhs = AST_NODE_NEW(AST_NUMBER, atoi(iter->current->content.str));
-	} 
-		
+
+	switch (iter->current->type) {
+		case TOKEN_IDENTIFIER:
+			lhs = parser_parse_id(iter, path, code);
+			break;
+		case TOKEN_INT:
+			lhs = AST_NODE_NEW(AST_NUMBER, atoi(iter->current->content.str));
+			break;
+		case TOKEN_LEFT_BRACKET:
+			stack_iter_next(iter);
+			lhs = parser_parse_expr(0, iter, path, code);
+			stack_iter_next(iter);
+			stack_iter_check(iter, TOKEN_RIGHT_BRACKET, path, code);		
+			break;
+		default:
+			error_code("Неправильное выражение.", (Err_Info){path, code, iter->current->line, iter->current->colm});
+			break;
+	}
+	
 	while (1) {
 		Token_Type op = stack_iter_peek(iter)->type;
 		if (op == TOKEN_EOF || op == TOKEN_SEMICOLON) break;
