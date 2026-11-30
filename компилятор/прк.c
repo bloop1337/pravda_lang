@@ -19,8 +19,12 @@ typedef enum {
 	TOKEN_KEYWORD_WHILE,      /* пока     */
 	TOKEN_KEYWORD_END,        /* конец    */
 	TOKEN_KEYWORD_LET,        /* пусть    */
+	TOKEN_KEYWORD_AND,        /* и        */
+	TOKEN_KEYWORD_OR,         /* или      */
 	TOKEN_IDENTIFIER,         /* названия */ 
 	TOKEN_INT,                /* 2012313  */
+	TOKEN_BOOL_TRUE,          /* названия */ 
+	TOKEN_BOOL_FALSE,         /* названия */ 
 	TOKEN_LEFT_BRACKET,       /* (        */
 	TOKEN_RIGHT_BRACKET,      /* )        */
 	TOKEN_SEMICOLON,          /* ;        */
@@ -31,6 +35,11 @@ typedef enum {
 	TOKEN_PLUS,               /* +        */
 	TOKEN_MINUS,              /* -        */
 	TOKEN_ASTERISK,           /* *        */
+	TOKEN_EQ,                 /* ==       */ 
+	TOKEN_GREATER,            /* >        */
+	TOKEN_LESS,               /* <        */
+	TOKEN_GREATER_OR_EQ,      /* >=       */
+	TOKEN_LESS_OR_EQ,         /* <=       */
 	TOKEN_SLASH,              /* /        */
 	TOKEN_EOF                 /* End      */
 } Token_Type;
@@ -91,11 +100,12 @@ struct Ast_Node {
 	enum {
 		AST_BLOCK,
 		AST_NUMBER,
+		AST_BOOLEAN,
+		AST_STRING,
 		AST_BINOP,
 		AST_TYPE,
 		AST_VAR_DEF,
 		AST_RETURN,
-		AST_STRING,
 		AST_FUN_CALL,
 		AST_VAR_REF,
 		AST_VAR_REAS,
@@ -126,6 +136,8 @@ struct Ast_Node {
 		struct AST_BINOP {
 			enum {
 				OP_ADD, OP_SUB, OP_MULT, OP_DIV,
+				OP_AND, OP_OR, OP_EQ, OP_GREATER,
+				OP_LESS, OP_GR_OR_EQ, OP_LESS_OR_EQ,
 			} op_type;
 			Ast_Node *lhs; 
 			Ast_Node *rhs;
@@ -169,6 +181,10 @@ struct Ast_Node {
 
 			Ast_Node *value;
 		} AST_VAR_REAS;
+
+		struct AST_BOOLEAN {
+			bool value;
+		} AST_BOOLEAN;
 	} as;
 };
 
@@ -234,7 +250,10 @@ static int l_binding_power(Token_Type type);
 static int r_binding_power(Token_Type type);
 
 /*constants*/
-static char *keywords[] = { "фн", "верни", "если", "пока", "конец", "пусть", };
+static char *keywords[] = { 
+	"фн", "верни", "если", "пока",
+	"конец", "пусть", "и", "или",
+};
 static const char *Type_Names[] = {
 	[TYPE_UINT_8]  = "нат8",
 	[TYPE_UINT_16] = "нат16",
@@ -243,38 +262,55 @@ static const char *Type_Names[] = {
 	[TYPE_INT_16]  = "цел16",
 	[TYPE_INT_32]  = "цел32",
 	[TYPE_STRING]  = "строка",
+	[TYPE_BOOLEAN] = "лог",
 	[TYPE_VOID]    = "ничего",
 	[TYPE_CUSTOM]  = "пользовательский",
 };
 
 static const char *Operator_Names[] = {
-	[OP_ADD]  = "сложение",
-	[OP_SUB]  = "вычитание",
-	[OP_MULT] = "умножение",
-	[OP_DIV]  = "деление",
+	[OP_ADD]         = "сложение",
+	[OP_SUB]         = "вычитание",
+	[OP_MULT]        = "умножение",
+	[OP_DIV]         = "деление",
+	[OP_AND]         = "и",
+	[OP_OR]          = "или",
+	[OP_EQ]          = "сравнение",
+	[OP_GREATER]     = "больше",
+	[OP_LESS]        = "меньше",
+	[OP_LESS_OR_EQ]  = "меньше или равно",
+	[OP_GR_OR_EQ]    = "больше или равно",
 };
 
 static const char *Token_Names[] = {
-	[TOKEN_KEYWORD_FN]          = "ключевое слово: 'фн'",
-	[TOKEN_KEYWORD_RETURN]      = "ключевое слово: 'верни'",
-	[TOKEN_KEYWORD_IF]          = "ключевое слово: 'если'",
-	[TOKEN_KEYWORD_WHILE]       = "ключевое слово: 'пока'",
-	[TOKEN_KEYWORD_END]         = "ключевое слово: 'конец'",
-	[TOKEN_KEYWORD_LET]         = "ключевое слово: 'пусть'",
-	[TOKEN_IDENTIFIER]          = "идентификатор",
-	[TOKEN_INT]                 = "число",
-	[TOKEN_LEFT_BRACKET]        = "(",
-	[TOKEN_RIGHT_BRACKET]       = ")",
-	[TOKEN_SEMICOLON]           = ";",
-	[TOKEN_STRING]              = "строковый литерал",
-	[TOKEN_ASSING]              = "=",
-	[TOKEN_COLON]  			    = ":",
-	[TOKEN_COMMA]  			    = ",",
-	[TOKEN_ASTERISK]  			= "*",
-	[TOKEN_SLASH]  			    = "/",
-	[TOKEN_PLUS]  			    = "+",
-	[TOKEN_MINUS]  			    = "-",
-	[TOKEN_EOF]  			    = "конец_файла",
+	[TOKEN_KEYWORD_FN]     = "ключевое слово: 'фн'",
+	[TOKEN_KEYWORD_RETURN] = "ключевое слово: 'верни'",
+	[TOKEN_KEYWORD_IF]     = "ключевое слово: 'если'",
+	[TOKEN_KEYWORD_WHILE]  = "ключевое слово: 'пока'",
+	[TOKEN_KEYWORD_END]    = "ключевое слово: 'конец'",
+	[TOKEN_KEYWORD_LET]    = "ключевое слово: 'пусть'",
+	[TOKEN_KEYWORD_AND]    = "ключевое слово: 'и'",
+	[TOKEN_KEYWORD_OR]     = "ключевое слово: 'или'",
+	[TOKEN_IDENTIFIER]     = "идентификатор",
+	[TOKEN_INT]            = "число",
+	[TOKEN_BOOL_TRUE]      = "лог: истина",
+	[TOKEN_BOOL_FALSE]     = "лог: ложь",
+	[TOKEN_LEFT_BRACKET]   = "(",
+	[TOKEN_RIGHT_BRACKET]  = ")",
+	[TOKEN_SEMICOLON]      = ";",
+	[TOKEN_STRING]         = "строковый литерал",
+	[TOKEN_ASSING]         = "=",
+	[TOKEN_EQ]             = "==",
+	[TOKEN_GREATER]        = ">",
+	[TOKEN_LESS]           = "<",
+	[TOKEN_GREATER_OR_EQ]  = ">=",
+	[TOKEN_LESS_OR_EQ]     = "<=",
+	[TOKEN_COLON]  		   = ":",
+	[TOKEN_COMMA]  		   = ",",
+	[TOKEN_ASTERISK]  	   = "*",
+	[TOKEN_SLASH]  		   = "/",
+	[TOKEN_PLUS]  		   = "+",
+	[TOKEN_MINUS]  		   = "-",
+	[TOKEN_EOF]  		   = "конец_файла",
 };
 
 /*function impl*/
@@ -505,7 +541,31 @@ lexer_proc(Token_Stack *stack, utf8_string code, const char *fpath)
 			break;
 		}
 		case '=': // = 
+			if (unicode_code_point(peek_utf8_char(&iter)) == '=') {
+				ch = next_utf8_char(&iter); // in 2 = 
+				character++;
+				stack_push(stack, create_token(TOKEN_EQ, line, character));
+				break;
+			}
 			stack_push(stack, create_token(TOKEN_ASSING, line, character));
+			break;
+		case '>': // > or >= 
+			if (unicode_code_point(peek_utf8_char(&iter)) == '=') {
+				ch = next_utf8_char(&iter); // in 2 = 
+				character++;
+				stack_push(stack, create_token(TOKEN_GREATER_OR_EQ, line, character));
+				break;
+			}
+			stack_push(stack, create_token(TOKEN_GREATER, line, character));
+			break;
+		case '<': // < or <= 
+			if (unicode_code_point(peek_utf8_char(&iter)) == '=') {
+				ch = next_utf8_char(&iter); // in 2 = 
+				character++;
+				stack_push(stack, create_token(TOKEN_LESS_OR_EQ, line, character));
+				break;
+			}
+			stack_push(stack, create_token(TOKEN_LESS, line, character));
 			break;
 		case '"': /*string*/ {
 			utf8_char next = peek_utf8_char(&iter);	
@@ -546,8 +606,20 @@ lexer_proc(Token_Stack *stack, utf8_string code, const char *fpath)
 					owned_string_push_back(&str, ch);	
 					character++;
 				}
-				int keyword_type = is_keyword(str.str);
+				const int keyword_type = is_keyword(str.str);
 				if (keyword_type < 0) {
+					// ненравится? мне тоже, 
+					// можешь переделать. пул реквест приму.
+					if (strcmp(str.str, "истина") == 0) {
+						stack_push(stack, create_token(TOKEN_BOOL_TRUE, line, character));
+						free_owned_utf8_string(&str);
+						break;
+					}
+					if (strcmp(str.str, "ложь") == 0) {
+						stack_push(stack, create_token(TOKEN_BOOL_FALSE, line, character));
+						free_owned_utf8_string(&str);
+						break;
+					}
 					/* воспринимаем как идентификатор */
 					stack_push(stack, (Code_Token) { .content = str, .type = TOKEN_IDENTIFIER, .line = line, .colm = character });
 				} else {
@@ -635,6 +707,11 @@ ast_node_print(Ast_Node *node, int level)
 		case AST_NUMBER: {
 			struct AST_NUMBER data = node->as.AST_NUMBER; 
 			printf("%*sчисло(%i)\n", level*4, " ", data.value);
+			break;
+		}
+		case AST_BOOLEAN: {
+			struct AST_BOOLEAN data = node->as.AST_BOOLEAN; 
+			printf("%*sлогическое(%i)\n", level*4, " ", data.value);
 			break;
 		}
 		case AST_BINOP: {
@@ -811,7 +888,11 @@ static int
 is_operator(Token_Type type)
 {
 	return type == TOKEN_PLUS || type == TOKEN_MINUS 
-		|| type == TOKEN_ASTERISK || type == TOKEN_SLASH;
+		|| type == TOKEN_ASTERISK || type == TOKEN_SLASH
+		|| type == TOKEN_KEYWORD_AND || type == TOKEN_KEYWORD_OR 
+		|| type == TOKEN_EQ || type == TOKEN_GREATER 
+		|| type == TOKEN_GREATER_OR_EQ || type == TOKEN_LESS
+		|| type == TOKEN_LESS_OR_EQ;
 }
 
 static Ast_Node *new_node_from_operator(
@@ -826,6 +907,21 @@ static Ast_Node *new_node_from_operator(
 			return AST_NODE_NEW(AST_BINOP, OP_MULT, lhs, rhs);
 		case TOKEN_SLASH:
 			return AST_NODE_NEW(AST_BINOP, OP_DIV, lhs, rhs);
+		case TOKEN_KEYWORD_AND:
+			return AST_NODE_NEW(AST_BINOP, OP_AND, lhs, rhs);
+		case TOKEN_KEYWORD_OR:
+			return AST_NODE_NEW(AST_BINOP, OP_OR, lhs, rhs);
+		case TOKEN_EQ:
+			return AST_NODE_NEW(AST_BINOP, OP_EQ, lhs, rhs);
+		case TOKEN_GREATER:
+			return AST_NODE_NEW(AST_BINOP, OP_GREATER, lhs, rhs);
+		case TOKEN_LESS:
+			return AST_NODE_NEW(AST_BINOP, OP_LESS, lhs, rhs);
+		case TOKEN_LESS_OR_EQ:
+			return AST_NODE_NEW(AST_BINOP, OP_LESS_OR_EQ, lhs, rhs);
+		case TOKEN_GREATER_OR_EQ:
+			return AST_NODE_NEW(AST_BINOP, OP_GR_OR_EQ, lhs, rhs);
+
 		default:
 			error_exit("new_node_from_operator: Не известный тип токена!", 1);
 			return NULL; // никогда не произойдет
@@ -836,15 +932,28 @@ static Ast_Node *new_node_from_operator(
 static int 
 l_binding_power(Token_Type type)
 {
-	int res = 0;
+	int res = 100;
 	switch (type) {
+		case TOKEN_KEYWORD_OR:
+			res -= 8;
+			break;
+		case TOKEN_KEYWORD_AND: 
+			res -= 7;
+			break;
+		case TOKEN_EQ:            /* FALL THROUGH */
+		case TOKEN_LESS_OR_EQ:    /* FALL THROUGH */
+		case TOKEN_GREATER_OR_EQ: /* FALL THROUGH */
+		case TOKEN_GREATER:       /* FALL THROUGH */
+		case TOKEN_LESS:
+			res -= 6;
+			break;
 		case TOKEN_PLUS: /* FALL THROUGH */
 		case TOKEN_MINUS:
-			res = 1;
+			res -= 2;
 			break;
 		case TOKEN_ASTERISK: /* FALL THROUGH */
 		case TOKEN_SLASH:
-			res = 3;
+			res -= 1;
 			break;
 		default:
 			fprintf(stderr, "Оператор не распознан: %s\n", Token_Names[type]);
@@ -856,15 +965,28 @@ l_binding_power(Token_Type type)
 static int
 r_binding_power(Token_Type type)
 {
-	int res = 0;
+	int res = 100;
 	switch (type) {
+		case TOKEN_KEYWORD_OR:
+			res -= 8;
+			break;
+		case TOKEN_KEYWORD_AND:
+			res -= 7;
+			break;
+		case TOKEN_EQ:            /* FALL THROUGH */
+		case TOKEN_LESS_OR_EQ:    /* FALL THROUGH */
+		case TOKEN_GREATER_OR_EQ: /* FALL THROUGH */
+		case TOKEN_GREATER:       /* FALL THROUGH */
+		case TOKEN_LESS:
+			res -= 6;
+			break;
 		case TOKEN_PLUS: /* FALL THROUGH */
 		case TOKEN_MINUS:
-			res = 2;
+			res -= 4;
 			break;
 		case TOKEN_ASTERISK: /* FALL THROUGH */
 		case TOKEN_SLASH:
-			res = 4;
+			res -= 2; // highest priority
 			break;
 		default:
 			fprintf(stderr, "Оператор не распознан: %s\n", Token_Names[type]);
@@ -892,6 +1014,12 @@ parser_parse_expr(int min_bp, Token_Stack_Iter *iter, const char *path, utf8_str
 			lhs = parser_parse_expr(0, iter, path, code);
 			stack_iter_next(iter);
 			stack_iter_check(iter, TOKEN_RIGHT_BRACKET, path, code);		
+			break;
+		case TOKEN_BOOL_FALSE: /* FALL THROUGH*/
+		case TOKEN_BOOL_TRUE:
+			lhs = AST_NODE_NEW(AST_BOOLEAN,
+				iter->current->type == TOKEN_BOOL_TRUE ? true : false
+			);
 			break;
 		default:
 			error_code("Неправильное выражение.", (Err_Info){path, code, iter->current->line, iter->current->colm});
@@ -995,6 +1123,9 @@ parser_parse_let(Token_Stack_Iter *iter, const char *path, utf8_string code)
 			break;
 		case TYPE_STRING:
 			value = parser_parse_str(iter, path, code);
+			break;
+		case TYPE_BOOLEAN:
+			value = parser_parse_expr(0, iter, path, code);
 			break;
 		case TYPE_VOID:
 			error_code_fmt("Переменная не может иметь тип: %s", 
@@ -1254,6 +1385,8 @@ ast_node_free(Ast_Node *node)
 		};
 
 		case AST_NUMBER: /* FALL THROUGH */
+		case AST_BOOLEAN:
+			break;
 	};
 	free(node); 
 	node = NULL;
@@ -1267,7 +1400,7 @@ main(int argc, char **argv)
 	for (int i = 1; i < argc; ++i) {
 		owned_utf8_string code = make_utf8_string_lossy(read_file(argv[i]));
 		if (code.str == NULL) error_exit(
-			"Неудалось открыть файл, возможно,"
+			"Неудалось открыть файл , возможно, "
 			"его не существует или это директория.", 1
 		);
 
@@ -1276,9 +1409,9 @@ main(int argc, char **argv)
 		Token_Stack stack = {0};
 		lexer_proc(&stack, as_utf8_string(&code), argv[i]);	
 
-		for (size_t i = 0; i < stack.size; ++i) {
-			print_token(&stack.toks[i]);
-		}
+//		for (size_t i = 0; i < stack.size; ++i) {
+//			print_token(&stack.toks[i]);
+//		}
 		printf("\n");
 
 		Ast_Node *ast = parser_proc(&stack, argv[i], as_utf8_string(&code));
