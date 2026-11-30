@@ -98,6 +98,7 @@ struct Ast_Node {
 		AST_STRING,
 		AST_FUN_CALL,
 		AST_VAR_REF,
+		AST_VAR_REAS,
 		AST_FUN,
 		AST_FUN_VAR,
 	} kind;
@@ -163,6 +164,11 @@ struct Ast_Node {
 			Ast_Node *body;
 		} AST_FUN;
 
+		struct AST_VAR_REAS {
+			owned_utf8_string id;
+
+			Ast_Node *value;
+		} AST_VAR_REAS;
 	} as;
 };
 
@@ -207,6 +213,7 @@ static Ast_Node *parser_proc(Token_Stack *tokens, const char *path, utf8_string 
 static Ast_Node *parser_parse_let(Token_Stack_Iter *iter, const char *path, utf8_string code);
 static Ast_Node *parser_parse_ret(Token_Stack_Iter *iter, const char *path, utf8_string code);
 
+static Ast_Node *parser_parse_reassing(Token_Stack_Iter *iter, const char *path, utf8_string code);
 static Ast_Node *parser_parse_id(Token_Stack_Iter *iter, const char *path, utf8_string code);
 static Ast_Node *parser_parse_val(Token_Stack_Iter *iter, const char *path, utf8_string code);
 
@@ -484,9 +491,15 @@ lexer_proc(Token_Stack *stack, utf8_string code, const char *fpath)
 		case '*': // *
 			stack_push(stack, create_token(TOKEN_ASTERISK, line, character));
 			break;
-		case '/': // /
+		case '/': { /* / or comment */
+			if (unicode_code_point(peek_utf8_char(&iter)) == '/') {
+				while (unicode_code_point(ch) != '\n' && ch.byte_len > 0)
+					ch = next_utf8_char(&iter);
+				break;
+			}
 			stack_push(stack, create_token(TOKEN_SLASH, line, character));
 			break;
+		}
 		case '=': // = 
 			stack_push(stack, create_token(TOKEN_ASSING, line, character));
 			break;
@@ -696,6 +709,14 @@ ast_node_print(Ast_Node *node, int level)
 			printf("%*sтело:\n", (1+level)*4, " ");
 
 			ast_node_print(data.body, level+1);
+			break;
+		}
+		case AST_VAR_REAS: {
+			struct AST_VAR_REAS data = node->as.AST_VAR_REAS;
+			printf("%*sприсваивание %s\n", level*4, " ", data.id.str);
+			printf("%*sзначение:\n", level*4, " ");
+
+			ast_node_print(data.value, level+1);
 			break;
 		}
 		case AST_FUN_VAR: // обработанно в AST_FUN
@@ -975,12 +996,28 @@ parser_parse_let(Token_Stack_Iter *iter, const char *path, utf8_string code)
 }
 
 static Ast_Node *
+parser_parse_reassing(Token_Stack_Iter *iter, const char *path, utf8_string code)
+{
+	stack_iter_check(iter, TOKEN_IDENTIFIER, path, code);
+	owned_utf8_string id = iter->current->content;
+
+	stack_iter_accept(iter, TOKEN_IDENTIFIER, path, code);
+	stack_iter_accept(iter, TOKEN_ASSING, path, code);
+	
+	Ast_Node *value = parser_parse_expr(0, iter, path, code);
+	return AST_NODE_NEW(AST_VAR_REAS, id, value);
+}
+
+static Ast_Node *
 parser_parse_id(Token_Stack_Iter *iter, const char *path, utf8_string code)
 {
 	stack_iter_check(iter, TOKEN_IDENTIFIER, path, code);
 
-	if (stack_iter_peek(iter)->type == TOKEN_LEFT_BRACKET) {
+	Token_Type next_type = stack_iter_peek(iter)->type;
+	if (next_type == TOKEN_LEFT_BRACKET) {
 		return parser_parse_fcall(iter, path, code);
+	} else if (next_type == TOKEN_ASSING) {
+		return parser_parse_reassing(iter, path, code);
 	} else {
 		return AST_NODE_NEW(AST_VAR_REF, iter->current->content);
 	}
@@ -1087,6 +1124,12 @@ parser_parse_fbody(Token_Stack_Iter *iter, const char *path, utf8_string code)
 				stack_iter_accept(iter, TOKEN_SEMICOLON, path, code);
 				break;
 			}
+			case TOKEN_IDENTIFIER: {
+				ast_node_block_push_back(body, parser_parse_id(iter, path, code));
+				stack_iter_next(iter);
+				stack_iter_accept(iter, TOKEN_SEMICOLON, path, code);
+				break;
+			}
 			default: {
 				error_code_fmt("Неизвестный токен в теле функции: %s", 
 					(Err_Info){ path, code, iter->current->line, iter->current->colm},
@@ -1188,6 +1231,12 @@ ast_node_free(Ast_Node *node)
 			ast_node_free(data.type);
 			break;
 		}
+		case AST_VAR_REAS: {
+			struct AST_VAR_REAS data = node->as.AST_VAR_REAS;
+			free_owned_utf8_string(&data.id);
+			ast_node_free(data.value);
+			break;
+		};
 
 		case AST_NUMBER: /* FALL THROUGH */
 	};
@@ -1199,28 +1248,31 @@ int
 main(int argc, char **argv)
 {
 	if (argc < 2) print_help_and_exit();
-	owned_utf8_string code = make_utf8_string_lossy(read_file(argv[1]));
-	if (code.str == NULL) error_exit(
-		"Неудалось открыть файл, возможно,"
-		"его не существует или это директория.", 1
-	);
-	
-	Token_Stack stack = {0};
-	lexer_proc(&stack, as_utf8_string(&code), argv[1]);	
 
-	printf("Код:\n%s\n", code.str);
+	for (int i = 1; i < argc; ++i) {
+		owned_utf8_string code = make_utf8_string_lossy(read_file(argv[i]));
+		if (code.str == NULL) error_exit(
+			"Неудалось открыть файл, возможно,"
+			"его не существует или это директория.", 1
+		);
 
-	for (size_t i = 0; i < stack.size; ++i) {
-		print_token(&stack.toks[i]);
+		printf("Код:\n%s\n", code.str);
+
+		Token_Stack stack = {0};
+		lexer_proc(&stack, as_utf8_string(&code), argv[i]);	
+
+		for (size_t i = 0; i < stack.size; ++i) {
+			print_token(&stack.toks[i]);
+		}
+		printf("\n");
+
+		Ast_Node *ast = parser_proc(&stack, argv[i], as_utf8_string(&code));
+		printf("программа:\n");
+		ast_node_print(ast, 0);
+
+		free_owned_utf8_string(&code);
+		ast_node_free(ast);
+		stack_free(&stack);
 	}
-	printf("\n");
-
-	Ast_Node *ast = parser_proc(&stack, argv[1], as_utf8_string(&code));
-	printf("программа:\n");
-	ast_node_print(ast, 0);
-
-	free_owned_utf8_string(&code);
-	ast_node_free(ast);
-	stack_free(&stack);
 	return EXIT_SUCCESS;
 }
