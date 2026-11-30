@@ -493,8 +493,12 @@ lexer_proc(Token_Stack *stack, utf8_string code, const char *fpath)
 			break;
 		case '/': { /* / or comment */
 			if (unicode_code_point(peek_utf8_char(&iter)) == '/') {
-				while (unicode_code_point(ch) != '\n' && ch.byte_len > 0)
+				while (unicode_code_point(ch) != '\n' && ch.byte_len > 0) {
 					ch = next_utf8_char(&iter);
+					character += 1;
+				}
+				line += 1;
+				character = 0;
 				break;
 			}
 			stack_push(stack, create_token(TOKEN_SLASH, line, character));
