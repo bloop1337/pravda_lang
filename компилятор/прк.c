@@ -21,6 +21,7 @@ typedef enum {
 	TOKEN_KEYWORD_LET,        /* пусть    */
 	TOKEN_KEYWORD_AND,        /* и        */
 	TOKEN_KEYWORD_OR,         /* или      */
+	TOKEN_KEYWORD_THEN,       /* то       */
 	TOKEN_IDENTIFIER,         /* названия */ 
 	TOKEN_INT,                /* 2012313  */
 	TOKEN_BOOL_TRUE,          /* названия */ 
@@ -111,6 +112,7 @@ struct Ast_Node {
 		AST_VAR_REAS,
 		AST_FUN,
 		AST_FUN_VAR,
+		AST_WHILE,
 	} kind;
 	union {
 
@@ -185,6 +187,11 @@ struct Ast_Node {
 		struct AST_BOOLEAN {
 			bool value;
 		} AST_BOOLEAN;
+
+		struct AST_WHILE {	
+			Ast_Node *cond;
+			Ast_Node *body;
+		} AST_WHILE;
 	} as;
 };
 
@@ -239,10 +246,11 @@ static Ast_Node *parser_parse_str(Token_Stack_Iter *iter, const char *path, utf8
 
 static Ast_Node *parser_parse_args(Token_Stack_Iter *iter, const char *path, utf8_string code);
 
+static Ast_Node *parser_parse_while(Token_Stack_Iter *iter, const char *path, utf8_string code);
 static Ast_Node *parser_parse_fcall(Token_Stack_Iter *iter, const char *path, utf8_string code);
 static Ast_Node *parser_parse_func(Token_Stack_Iter *iter, const char *path, utf8_string code);
 static Ast_Node *parser_parse_fargs(Token_Stack_Iter *iter, const char *path, utf8_string code);
-static Ast_Node *parser_parse_fbody(Token_Stack_Iter *iter, const char *path, utf8_string code);
+static Ast_Node *parser_parse_block(Token_Stack_Iter *iter, const char *path, utf8_string code);
 
 static void ast_node_free(Ast_Node *node);
 
@@ -253,6 +261,7 @@ static int r_binding_power(Token_Type type);
 static char *keywords[] = { 
 	"фн", "верни", "если", "пока",
 	"конец", "пусть", "и", "или",
+	"то"
 };
 static const char *Type_Names[] = {
 	[TYPE_UINT_8]  = "нат8",
@@ -290,6 +299,7 @@ static const char *Token_Names[] = {
 	[TOKEN_KEYWORD_LET]    = "ключевое слово: 'пусть'",
 	[TOKEN_KEYWORD_AND]    = "ключевое слово: 'и'",
 	[TOKEN_KEYWORD_OR]     = "ключевое слово: 'или'",
+	[TOKEN_KEYWORD_THEN]   = "ключевое слово: 'то'",
 	[TOKEN_IDENTIFIER]     = "идентификатор",
 	[TOKEN_INT]            = "число",
 	[TOKEN_BOOL_TRUE]      = "лог: истина",
@@ -795,10 +805,19 @@ ast_node_print(Ast_Node *node, int level)
 		case AST_VAR_REAS: {
 			struct AST_VAR_REAS data = node->as.AST_VAR_REAS;
 			printf("%*sприсваивание %s\n", level*4, " ", data.id.str);
-			printf("%*sзначение:\n", level*4, " ");
+			printf("%*sзначение:\n", (1+level)*4, " ");
 
 			ast_node_print(data.value, level+1);
 			break;
+		}
+
+		case AST_WHILE: {
+			struct AST_WHILE data = node->as.AST_WHILE;
+
+			printf("%*sпока:\n", level*4, " ");
+			ast_node_print(data.cond, level+1);
+			printf("%*sвыполняй:\n", (1+level)*4, " ");
+			ast_node_print(data.body, level+1);
 		}
 		case AST_FUN_VAR: // обработанно в AST_FUN
 			break;
@@ -874,6 +893,10 @@ parser_proc(Token_Stack *tokens, const char *path, utf8_string code)
 				break;
 			case TOKEN_KEYWORD_FN:
 				ast_node_block_push_back(root, parser_parse_func(&iter, path, code));
+				stack_iter_accept(&iter, TOKEN_KEYWORD_END, path, code);
+				break;
+			case TOKEN_KEYWORD_WHILE:
+				ast_node_block_push_back(root, parser_parse_while(&iter, path, code));
 				stack_iter_accept(&iter, TOKEN_KEYWORD_END, path, code);
 				break;
 			default:
@@ -1249,43 +1272,62 @@ parser_parse_fargs(Token_Stack_Iter *iter, const char *path, utf8_string code)
 }
 
 static Ast_Node *
-parser_parse_fbody(Token_Stack_Iter *iter, const char *path, utf8_string code)
+parser_parse_block(Token_Stack_Iter *iter, const char *path, utf8_string code)
 {
-
-	Ast_Node *body = AST_NODE_NEW(AST_BLOCK, 0);
-	ast_node_block(body, 1);
+	Ast_Node *block = AST_NODE_NEW(AST_BLOCK, 0);
+	ast_node_block(block, 1);
 
 	while (iter->current->type != TOKEN_KEYWORD_END) {
 
 		switch (iter->current->type) {
 			case TOKEN_KEYWORD_LET: {
-				ast_node_block_push_back(body, parser_parse_let(iter, path, code));	
+				ast_node_block_push_back(block, parser_parse_let(iter, path, code));	
 				stack_iter_next(iter);
 				stack_iter_accept(iter, TOKEN_SEMICOLON, path, code);
 				break;
 			}
 			case TOKEN_KEYWORD_RETURN: {
-				ast_node_block_push_back(body, parser_parse_ret(iter, path, code));
+				ast_node_block_push_back(block, parser_parse_ret(iter, path, code));
 				stack_iter_next(iter);
 				stack_iter_accept(iter, TOKEN_SEMICOLON, path, code);
 				break;
 			}
 			case TOKEN_IDENTIFIER: {
-				ast_node_block_push_back(body, parser_parse_id(iter, path, code));
+				ast_node_block_push_back(block, parser_parse_id(iter, path, code));
 				stack_iter_next(iter);
 				stack_iter_accept(iter, TOKEN_SEMICOLON, path, code);
 				break;
 			}
+			case TOKEN_KEYWORD_WHILE: {
+				ast_node_block_push_back(block, parser_parse_while(iter, path, code));
+				stack_iter_next(iter);
+				stack_iter_accept(iter, TOKEN_KEYWORD_END, path, code);
+				break;
+			}
 			default: {
-				error_code_fmt("Неизвестный токен в теле функции: %s", 
+				error_code_fmt("Неизвестный токен блоке кода: %s", 
 					(Err_Info){ path, code, iter->current->line, iter->current->colm},
 					Token_Names[iter->current->type]
 				);	
-			break;
+				break;
 			}
 		}
+
 	}
-	return body;
+	return block;
+}
+
+static Ast_Node *
+parser_parse_while(Token_Stack_Iter *iter, const char *path, utf8_string code)
+{
+	stack_iter_accept(iter, TOKEN_KEYWORD_WHILE, path, code);
+	Ast_Node *cond = parser_parse_expr(0, iter, path, code);
+	stack_iter_next(iter);	
+	
+	stack_iter_accept(iter, TOKEN_KEYWORD_THEN, path, code);
+	Ast_Node *body = parser_parse_block(iter, path, code);
+
+	return AST_NODE_NEW(AST_WHILE, cond, body);
 }
 
 static Ast_Node *
@@ -1303,7 +1345,7 @@ parser_parse_func(Token_Stack_Iter *iter, const char *path, utf8_string code)
 	Ast_Node *type = parser_parse_type(iter, path, code);
 	stack_iter_accept(iter, TOKEN_IDENTIFIER, path, code);
 
-	Ast_Node *body = parser_parse_fbody(iter, path, code);
+	Ast_Node *body = parser_parse_block(iter, path, code);
 	
 	return AST_NODE_NEW(AST_FUN, id, type, args, body);
 }
@@ -1382,7 +1424,13 @@ ast_node_free(Ast_Node *node)
 			free_owned_utf8_string(&data.id);
 			ast_node_free(data.value);
 			break;
-		};
+		}
+		case AST_WHILE: {
+			struct AST_WHILE data = node->as.AST_WHILE;
+			ast_node_free(data.cond);
+			ast_node_free(data.body);
+			break;		
+		}
 
 		case AST_NUMBER: /* FALL THROUGH */
 		case AST_BOOLEAN:
