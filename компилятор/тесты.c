@@ -14,61 +14,107 @@
 
 #define ARR_SZ(arr) (sizeof(arr) / sizeof(arr[0]))
 
+void 
+push_back_ustr(owned_utf8_string *s, utf8_string ustr) 
+{
+	utf8_char ch;
+	utf8_char_iter iter = make_utf8_char_iter(ustr);
+	while ((ch = next_utf8_char(&iter)).byte_len > 0) {
+		owned_string_push_back(s, ch);	
+	}
+}
+
 
 void
-dump_binop(struct AST_BINOP *data, owned_utf8_string *s) {
+dump_binop(struct AST_BINOP *data, owned_utf8_string *s) 
+{
+	char lhs_c[20];
+	char rhs_c[20];
+    
 	switch (data->op_type) {
 		case OP_ADD:
+			push_back_ustr(s, make_utf8_string("( + "));
 			break;
-
 		case OP_SUB:
+			push_back_ustr(s, make_utf8_string("( - "));
 			break;
-
 		case OP_MULT:
+			push_back_ustr(s, make_utf8_string("( * "));
 			break;
-
 		case OP_DIV:
+			push_back_ustr(s, make_utf8_string("( / "));
 			break;
-
 		case OP_AND:
+			push_back_ustr(s, make_utf8_string("( and "));
 			break;
-
 		case OP_OR:
+			push_back_ustr(s, make_utf8_string("( or "));
 			break;
-
 		case OP_EQ:
+			push_back_ustr(s, make_utf8_string("( == "));
 			break;
-
-		case OP_GREATER:
+		case OP_GREATER:	
+			push_back_ustr(s, make_utf8_string("( > "));
 			break;
-
 		case OP_LESS:
+			push_back_ustr(s, make_utf8_string("( < "));
 			break;
-
 		case OP_GR_OR_EQ:
+			push_back_ustr(s, make_utf8_string("( >= "));
 			break;
-
 		case OP_LESS_OR_EQ:
+			push_back_ustr(s, make_utf8_string("( <= "));
 			break;
 
 		default:
 			fprintf(stderr, "ТЕСТЫ: Невозможно задампить оператор");
 			break;
 	}
+	switch (data->lhs->kind) {
+			case AST_NUMBER:
+				sprintf(lhs_c, "%d", data->lhs->as.AST_NUMBER.value);
+				utf8_string lhs = make_utf8_string(lhs_c);	
+				push_back_ustr(s, lhs);
+				owned_string_push_back(s, (utf8_char){" ", 1});
+				break;
+			case AST_BINOP:
+				dump_binop(&data->lhs->as.AST_BINOP, s);
+				break;
+			default:
+				fprintf(stderr, "ТЕСТЫ: НЕПРАВИЛЬНО ВЫРАЖЕНИЕ.");
+				break;
+		}
+		switch (data->rhs->kind) {
+			case AST_NUMBER:
+				sprintf(rhs_c, "%d", data->rhs->as.AST_NUMBER.value);
+				utf8_string rhs = make_utf8_string(rhs_c);	
+				push_back_ustr(s, rhs);
+				owned_string_push_back(s, (utf8_char){" ", 1});
+				push_back_ustr(s, make_utf8_string(")"));
+				break;
+			case AST_BINOP:
+				dump_binop(&data->rhs->as.AST_BINOP, s);
+				break;
+			default:
+				fprintf(stderr, "ТЕСТЫ: НЕПРАВИЛЬНО ВЫРАЖЕНИЕ.");
+				break;
+		}
+
+
 }
 
-void
+owned_utf8_string
 parser_dump_expr(Ast_Node* root) 
 {
 	struct AST_BLOCK data = root->as.AST_BLOCK;
-	owned_utf8_string res = make_owned_with_capacity(64);	
+	owned_utf8_string res = owned_string_with_capacity(64);	
 
 	for (size_t i = 0; i < data.size; ++i) {
 
-		switch (data[i]->kind) {
+		switch (data.block[i]->kind) {
 			case AST_BINOP:
-				struct AST_BINOP data = root[i]->as.AST_BINOP;
-				
+				struct AST_BINOP bdata = data.block[i]->as.AST_BINOP;
+				dump_binop(&bdata, &res);
 				break;
 			default:
 				fprintf(stderr, "ТЕСТЫ: дамп выражения не возможен.");
@@ -76,6 +122,8 @@ parser_dump_expr(Ast_Node* root)
 		}
 
 	}
+
+	return res;
 }
 
 
@@ -203,14 +251,16 @@ void test_parser_case_0() {
 
 void test_parser_case_1() {
 	Token_Stack stack = {0};
-	utf8_string code = make_utf8_string("1 + 4;");
+	utf8_string code = make_utf8_string("1 + 4 * 5 - 1;");
 	lexer_proc(&stack, code, "тест1");
 	Token_Type expected[] = { TOKEN_INT, TOKEN_PLUS, TOKEN_INT, TOKEN_SEMICOLON, TOKEN_EOF };
 	
+	struct Ast_Node *root = parser_proc(&stack, "тест1", code);
+	owned_utf8_string expr = parser_dump_expr(root);
+	printf("%s\n", expr.str);
 	compare_tokens(&stack, expected);
 	compare_stack_size(&stack, ARR_SZ(expected));
 
-	struct Ast_Node *root = parser_proc(&stack, "тест1", code);
 	
 	struct AST_BLOCK data = root->as.AST_BLOCK;
 
@@ -218,7 +268,8 @@ void test_parser_case_1() {
 	const int lhs = data.block[0]->as.AST_BINOP.lhs->as.AST_NUMBER.value;
 	const int rhs = data.block[0]->as.AST_BINOP.rhs->as.AST_NUMBER.value;
 	const int op = data.block[0]->as.AST_BINOP.op_type;
-	
+
+
 	assert(lhs == 1);
 	assert(rhs == 4);
 	assert(op == OP_ADD);
@@ -235,5 +286,7 @@ main()
 	TEST(test_lexer_case_3);
 	TEST(test_parser_case_0);
 	TEST(test_parser_case_1);
+
+
 	return 0;
 }

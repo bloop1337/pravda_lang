@@ -39,7 +39,8 @@ header {
 }
 
 a {
-	color: var(--primary-fg-color: #e4e4e4);
+	color: var(--primary-fg-color);
+	text-decoration: underline;
 }
 
 h2 {
