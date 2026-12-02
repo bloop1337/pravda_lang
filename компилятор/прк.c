@@ -22,6 +22,8 @@ typedef enum {
 	TOKEN_KEYWORD_AND,        /* и        */
 	TOKEN_KEYWORD_OR,         /* или      */
 	TOKEN_KEYWORD_THEN,       /* то       */
+	TOKEN_KEYWORD_ELIF,       /* ежели    */
+	TOKEN_KEYWORD_ELSE,       /* иначе    */
 	TOKEN_IDENTIFIER,         /* названия */ 
 	TOKEN_INT,                /* 2012313  */
 	TOKEN_BOOL_TRUE,          /* названия */ 
@@ -42,6 +44,7 @@ typedef enum {
 	TOKEN_GREATER_OR_EQ,      /* >=       */
 	TOKEN_LESS_OR_EQ,         /* <=       */
 	TOKEN_SLASH,              /* /        */
+	TOKEN_PERCENT,            /* %        */
 	TOKEN_EOF                 /* End      */
 } Token_Type;
 
@@ -113,6 +116,7 @@ struct Ast_Node {
 		AST_FUN,
 		AST_FUN_VAR,
 		AST_WHILE,
+		AST_CONDITION,
 	} kind;
 	union {
 
@@ -140,6 +144,7 @@ struct Ast_Node {
 				OP_ADD, OP_SUB, OP_MULT, OP_DIV,
 				OP_AND, OP_OR, OP_EQ, OP_GREATER,
 				OP_LESS, OP_GR_OR_EQ, OP_LESS_OR_EQ,
+				OP_MOD,
 			} op_type;
 			Ast_Node *lhs; 
 			Ast_Node *rhs;
@@ -192,6 +197,20 @@ struct Ast_Node {
 			Ast_Node *cond;
 			Ast_Node *body;
 		} AST_WHILE;
+		
+		struct AST_CONDITION {
+			enum {
+				COND_IF,
+				COND_ELIF,
+				COND_ELSE,
+			} kind;
+
+			Ast_Node *cond;
+
+			Ast_Node *body;
+			Ast_Node *elifs;
+			Ast_Node *else_;
+		} AST_CONDITION;
 	} as;
 };
 
@@ -247,10 +266,18 @@ static Ast_Node *parser_parse_str(Token_Stack_Iter *iter, const char *path, utf8
 static Ast_Node *parser_parse_args(Token_Stack_Iter *iter, const char *path, utf8_string code);
 
 static Ast_Node *parser_parse_while(Token_Stack_Iter *iter, const char *path, utf8_string code);
+static Ast_Node *parser_parse_if(Token_Stack_Iter *iter, const char *path, utf8_string code);
 static Ast_Node *parser_parse_fcall(Token_Stack_Iter *iter, const char *path, utf8_string code);
 static Ast_Node *parser_parse_func(Token_Stack_Iter *iter, const char *path, utf8_string code);
 static Ast_Node *parser_parse_fargs(Token_Stack_Iter *iter, const char *path, utf8_string code);
 static Ast_Node *parser_parse_block(Token_Stack_Iter *iter, const char *path, utf8_string code);
+
+/*
+ * я вобще не понимаю почему мне надо передавать **else_, но почему
+ * то оно оно так работает. Если будет *else_ компилятор кидает варнинг
+ * set but not used parametr
+ */
+static void parser_parse_elifs(Ast_Node *elifs, Token_Stack_Iter *iter, const char *path, utf8_string code);
 
 static void ast_node_free(Ast_Node *node);
 
@@ -261,8 +288,15 @@ static int r_binding_power(Token_Type type);
 static char *keywords[] = { 
 	"фн", "верни", "если", "пока",
 	"конец", "пусть", "и", "или",
-	"то"
+	"то", "ежели", "иначе",
 };
+
+static const char* Cond_Names[] = {
+	[COND_IF]    = "если",
+	[COND_ELIF]  = "ежели",
+	[COND_ELSE]  = "иначе",
+};
+
 static const char *Type_Names[] = {
 	[TYPE_UINT_8]  = "нат8",
 	[TYPE_UINT_16] = "нат16",
@@ -288,6 +322,7 @@ static const char *Operator_Names[] = {
 	[OP_LESS]        = "меньше",
 	[OP_LESS_OR_EQ]  = "меньше или равно",
 	[OP_GR_OR_EQ]    = "больше или равно",
+	[OP_MOD]         = "остаток",
 };
 
 static const char *Token_Names[] = {
@@ -300,6 +335,8 @@ static const char *Token_Names[] = {
 	[TOKEN_KEYWORD_AND]    = "ключевое слово: 'и'",
 	[TOKEN_KEYWORD_OR]     = "ключевое слово: 'или'",
 	[TOKEN_KEYWORD_THEN]   = "ключевое слово: 'то'",
+	[TOKEN_KEYWORD_ELIF]   = "ключевое слово: 'ежели'",
+	[TOKEN_KEYWORD_ELSE]   = "ключевое слово: 'иначе'",
 	[TOKEN_IDENTIFIER]     = "идентификатор",
 	[TOKEN_INT]            = "число",
 	[TOKEN_BOOL_TRUE]      = "лог: истина",
@@ -537,6 +574,9 @@ lexer_proc(Token_Stack *stack, utf8_string code, const char *fpath)
 		case '*': // *
 			stack_push(stack, create_token(TOKEN_ASTERISK, line, character));
 			break;
+		case '%': // %
+			stack_push(stack, create_token(TOKEN_PERCENT, line, character));
+			break;
 		case '/': { /* / or comment */
 			if (unicode_code_point(peek_utf8_char(&iter)) == '/') {
 				while (unicode_code_point(ch) != '\n' && ch.byte_len > 0) {
@@ -707,11 +747,14 @@ print_token(Code_Token *token)
 static void
 ast_node_print(Ast_Node *node, int level)
 {
+
+	if (node == NULL) return;
+
 	switch (node->kind) {
 		case AST_BLOCK: {
 			struct AST_BLOCK data = node->as.AST_BLOCK; 
 			for (size_t i = 0; i < data.size; ++i)
-				ast_node_print(data.block[i], level+1);
+				ast_node_print(data.block[i], level);
 			break;
 		}
 		case AST_NUMBER: {
@@ -799,7 +842,7 @@ ast_node_print(Ast_Node *node, int level)
 			printf("): %s\n", Type_Names[data.type->as.AST_TYPE.type]);
 			printf("%*sтело:\n", (1+level)*4, " ");
 
-			ast_node_print(data.body, level+1);
+			ast_node_print(data.body, level+2);
 			break;
 		}
 		case AST_VAR_REAS: {
@@ -817,7 +860,20 @@ ast_node_print(Ast_Node *node, int level)
 			printf("%*sпока:\n", level*4, " ");
 			ast_node_print(data.cond, level+1);
 			printf("%*sвыполняй:\n", (1+level)*4, " ");
-			ast_node_print(data.body, level+1);
+			ast_node_print(data.body, level+2);
+			break;
+		}
+
+		case AST_CONDITION: {
+			struct AST_CONDITION data = node->as.AST_CONDITION;
+			printf("%*sусловный блок(%s):\n", level*4, " ", Cond_Names[data.kind]);
+			printf("%*sусловие:\n", (1+level)*4, " ");
+			ast_node_print(data.cond, level+2);
+			printf("%*sтело:\n", (1+level)*4, " ");
+			ast_node_print(data.body, level+2);
+			ast_node_print(data.elifs, level+1);
+			ast_node_print(data.else_, level+1);
+			break;
 		}
 		case AST_FUN_VAR: // обработанно в AST_FUN
 			break;
@@ -899,8 +955,36 @@ parser_proc(Token_Stack *tokens, const char *path, utf8_string code)
 				ast_node_block_push_back(root, parser_parse_while(&iter, path, code));
 				stack_iter_accept(&iter, TOKEN_KEYWORD_END, path, code);
 				break;
+			case TOKEN_KEYWORD_IF:
+				ast_node_block_push_back(root, parser_parse_if(&iter, path, code));
+				stack_iter_accept(&iter, TOKEN_KEYWORD_END, path, code);
+				break;
+
+
+			// ERRORS
+			case TOKEN_KEYWORD_ELIF:
+				error_code_fmt("Токен '%s' не может быть использыван без предварительного если.",
+					(Err_Info){ path, code, iter.current->line, iter.current->colm},
+					Token_Names[iter.current->type]
+				);
+				break;
+
+			case TOKEN_KEYWORD_ELSE:
+				error_code_fmt("Токен '%s' не может быть использыван без предварительного если.",
+					(Err_Info){ path, code, iter.current->line, iter.current->colm},
+					Token_Names[iter.current->type]
+				);
+				break;
+
+			case TOKEN_KEYWORD_THEN:
+				error_code_fmt("Токен '%s' не может быть использыван в данном контексте.",
+					(Err_Info){ path, code, iter.current->line, iter.current->colm},
+					Token_Names[iter.current->type]
+				);
+				break;
+
 			default:
-				error_code_fmt("Неожиданный токен: '%s'", (Err_Info){ path, code, iter.current->line, iter.current->colm}, Token_Names[iter.current->type]);
+				error_code_fmt("Одиночный токен: '%s'", (Err_Info){ path, code, iter.current->line, iter.current->colm}, Token_Names[iter.current->type]);
 				break;
 		}
 	}
@@ -915,7 +999,7 @@ is_operator(Token_Type type)
 		|| type == TOKEN_KEYWORD_AND || type == TOKEN_KEYWORD_OR 
 		|| type == TOKEN_EQ || type == TOKEN_GREATER 
 		|| type == TOKEN_GREATER_OR_EQ || type == TOKEN_LESS
-		|| type == TOKEN_LESS_OR_EQ;
+		|| type == TOKEN_LESS_OR_EQ || type == TOKEN_PERCENT;
 }
 
 static Ast_Node *new_node_from_operator(
@@ -944,6 +1028,8 @@ static Ast_Node *new_node_from_operator(
 			return AST_NODE_NEW(AST_BINOP, OP_LESS_OR_EQ, lhs, rhs);
 		case TOKEN_GREATER_OR_EQ:
 			return AST_NODE_NEW(AST_BINOP, OP_GR_OR_EQ, lhs, rhs);
+		case TOKEN_PERCENT:
+			return AST_NODE_NEW(AST_BINOP, OP_MOD, lhs, rhs);
 
 		default:
 			error_exit("new_node_from_operator: Не известный тип токена!", 1);
@@ -976,6 +1062,7 @@ l_binding_power(Token_Type type)
 			break;
 		case TOKEN_ASTERISK: /* FALL THROUGH */
 		case TOKEN_SLASH:
+		case TOKEN_PERCENT:
 			res -= 1;
 			break;
 		default:
@@ -1009,6 +1096,7 @@ r_binding_power(Token_Type type)
 			break;
 		case TOKEN_ASTERISK: /* FALL THROUGH */
 		case TOKEN_SLASH:
+		case TOKEN_PERCENT:
 			res -= 2; // highest priority
 			break;
 		default:
@@ -1300,12 +1388,16 @@ parser_parse_block(Token_Stack_Iter *iter, const char *path, utf8_string code)
 			}
 			case TOKEN_KEYWORD_WHILE: {
 				ast_node_block_push_back(block, parser_parse_while(iter, path, code));
-				stack_iter_next(iter);
 				stack_iter_accept(iter, TOKEN_KEYWORD_END, path, code);
 				break;
 			}
+			case TOKEN_KEYWORD_IF:
+				ast_node_block_push_back(block, parser_parse_if(iter, path, code));
+				stack_iter_accept(iter, TOKEN_KEYWORD_END, path, code);
+				break;
+
 			default: {
-				error_code_fmt("Неизвестный токен блоке кода: %s", 
+				error_code_fmt("Неизвестный токен в блоке кода: %s", 
 					(Err_Info){ path, code, iter->current->line, iter->current->colm},
 					Token_Names[iter->current->type]
 				);	
@@ -1315,6 +1407,74 @@ parser_parse_block(Token_Stack_Iter *iter, const char *path, utf8_string code)
 
 	}
 	return block;
+}
+
+static void
+parser_parse_elifs(Ast_Node *elifs, Token_Stack_Iter *iter, const char *path, utf8_string code)
+{
+	while (
+		iter->current->type != TOKEN_KEYWORD_ELSE &&
+		iter->current->type != TOKEN_KEYWORD_END &&
+		iter->current->type != TOKEN_EOF
+	) {
+		stack_iter_accept(iter, TOKEN_KEYWORD_ELIF, path, code);
+		Ast_Node *cond = parser_parse_expr(0, iter, path, code);
+		stack_iter_next(iter);
+		stack_iter_accept(iter, TOKEN_KEYWORD_THEN, path, code);
+		Ast_Node *body = parser_parse_block(iter, path, code);
+
+		if ((stack_iter_peek(iter)->type != TOKEN_KEYWORD_ELSE &&
+			  stack_iter_peek(iter)->type != TOKEN_KEYWORD_END &&
+			  stack_iter_peek(iter)->type != TOKEN_EOF))
+			  stack_iter_accept(iter, TOKEN_KEYWORD_END, path, code);
+		
+		ast_node_block_push_back(elifs, AST_NODE_NEW(
+			AST_CONDITION, COND_ELIF, cond, body, NULL, NULL
+		));
+	}
+}
+
+static void
+parser_parse_else(Ast_Node **else_, Token_Stack_Iter *iter, const char *path, utf8_string code)
+{
+	stack_iter_accept(iter, TOKEN_KEYWORD_ELSE, path, code);
+	Ast_Node *elbody = parser_parse_block(iter, path, code);
+	*else_ = AST_NODE_NEW(AST_CONDITION, COND_ELSE, NULL, elbody, NULL, NULL);
+}
+
+static Ast_Node *
+parser_parse_if(Token_Stack_Iter *iter, const char *path, utf8_string code)
+{
+	stack_iter_accept(iter, TOKEN_KEYWORD_IF, path, code);
+	Ast_Node *cond = parser_parse_expr(0, iter, path, code);
+	stack_iter_next(iter);
+
+	stack_iter_accept(iter, TOKEN_KEYWORD_THEN, path, code);
+	Ast_Node *body = parser_parse_block(iter, path, code);
+
+	Ast_Node *else_ = NULL;
+	Ast_Node *elifs = AST_NODE_NEW(AST_BLOCK, 0);
+	ast_node_block(elifs, 1);
+
+	switch (stack_iter_peek(iter)->type) {
+		case TOKEN_KEYWORD_ELIF:
+			stack_iter_accept(iter, TOKEN_KEYWORD_END, path, code);
+			parser_parse_elifs(elifs, iter, path, code);
+			stack_iter_accept(iter, TOKEN_KEYWORD_END, path, code);
+			if (iter->current->type == TOKEN_KEYWORD_ELSE)
+				parser_parse_else(&else_, iter, path, code); 
+			break;
+		case TOKEN_KEYWORD_ELSE:
+			stack_iter_accept(iter, TOKEN_KEYWORD_END, path, code);
+			parser_parse_else(&else_, iter, path, code); 
+			break;
+
+		default:
+			stack_iter_check(iter, TOKEN_KEYWORD_END, path, code);
+			break;
+	}
+	
+	return AST_NODE_NEW(AST_CONDITION, COND_IF, cond, body, elifs, else_);
 }
 
 static Ast_Node *
@@ -1431,6 +1591,16 @@ ast_node_free(Ast_Node *node)
 			ast_node_free(data.body);
 			break;		
 		}
+
+		case AST_CONDITION: {	
+			struct AST_CONDITION data = node->as.AST_CONDITION;
+			ast_node_free(data.cond);
+			ast_node_free(data.body);
+			ast_node_free(data.elifs);
+			ast_node_free(data.else_);
+			break;
+		}
+
 
 		case AST_NUMBER: /* FALL THROUGH */
 		case AST_BOOLEAN:
