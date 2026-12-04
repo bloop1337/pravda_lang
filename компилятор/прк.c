@@ -48,6 +48,12 @@ typedef enum {
 	TOKEN_EOF                 /* End      */
 } Token_Type;
 
+typedef enum {
+	BLOCK_END_KEYWORD_END  = (1 << 0),	
+	BLOCK_END_KEYWORD_ELIF = (1 << 1),	
+	BLOCK_END_KEYWORD_ELSE = (1 << 2),	
+} Block_End_Keyword;
+
 /*structs*/
 typedef struct {
 	Token_Type type;
@@ -270,13 +276,14 @@ static Ast_Node *parser_parse_if(Token_Stack_Iter *iter, const char *path, utf8_
 static Ast_Node *parser_parse_fcall(Token_Stack_Iter *iter, const char *path, utf8_string code);
 static Ast_Node *parser_parse_func(Token_Stack_Iter *iter, const char *path, utf8_string code);
 static Ast_Node *parser_parse_fargs(Token_Stack_Iter *iter, const char *path, utf8_string code);
-static Ast_Node *parser_parse_block(Token_Stack_Iter *iter, const char *path, utf8_string code);
 
-/*
- * я вобще не понимаю почему мне надо передавать **else_, но почему
- * то оно оно так работает. Если будет *else_ компилятор кидает варнинг
- * set but not used parametr
- */
+static bool is_end_of_block(Token_Type type, Block_End_Keyword keywords);
+static Ast_Node *parser_parse_block(
+ 	Token_Stack_Iter *iter, const char *path,
+	utf8_string code, Block_End_Keyword end_keywords
+);
+
+static void parser_parse_else(Ast_Node **else_, Token_Stack_Iter *iter, const char *path, utf8_string code);
 static void parser_parse_elifs(Ast_Node *elifs, Token_Stack_Iter *iter, const char *path, utf8_string code);
 
 static void ast_node_free(Ast_Node *node);
@@ -426,8 +433,8 @@ static void
 stack_iter_check(Token_Stack_Iter *iter, Token_Type type, const char *path, utf8_string code)
 {
 	if (iter->current->type == type) return;
-	
-	error_code_fmt("Неожиданный токен: '%s'! Ожидался: '%s'",
+
+	error_code_fmt("Неожиданный токен: '%s'! Возможен токен: '%s'",
 		(Err_Info){path, code, iter->current->line, iter->current->colm },
 		Token_Names[iter->current->type], Token_Names[type]
 	);
@@ -440,7 +447,8 @@ stack_iter_accept(Token_Stack_Iter *iter, Token_Type type, const char *path, utf
 		stack_iter_next(iter);
 		return;
 	}
-	error_code_fmt("Неожиданный токен: '%s'! Ожидался: '%s'",
+
+	error_code_fmt("Неожиданный токен: '%s'! Возможен токен: '%s'",
 		(Err_Info){path, code, iter->current->line, iter->current->colm },
 		Token_Names[iter->current->type], Token_Names[type]
 	);
@@ -1359,13 +1367,35 @@ parser_parse_fargs(Token_Stack_Iter *iter, const char *path, utf8_string code)
 	return args;
 }
 
+static bool
+is_end_of_block(Token_Type type, Block_End_Keyword keywords) 
+{
+	switch (type) {
+		case TOKEN_KEYWORD_END:
+			return keywords & BLOCK_END_KEYWORD_END;
+			
+		case TOKEN_KEYWORD_ELIF:
+			return keywords & BLOCK_END_KEYWORD_ELIF;
+
+		case TOKEN_KEYWORD_ELSE:
+			return keywords & BLOCK_END_KEYWORD_ELSE;
+
+		default: return 0;
+	}
+}
+
 static Ast_Node *
-parser_parse_block(Token_Stack_Iter *iter, const char *path, utf8_string code)
+parser_parse_block(
+	Token_Stack_Iter *iter,
+	const char *path,
+	utf8_string code,
+	Block_End_Keyword end_keywords
+)
 {
 	Ast_Node *block = AST_NODE_NEW(AST_BLOCK, 0);
 	ast_node_block(block, 1);
 
-	while (iter->current->type != TOKEN_KEYWORD_END) {
+	while (!is_end_of_block(iter->current->type, end_keywords)) {
 
 		switch (iter->current->type) {
 			case TOKEN_KEYWORD_LET: {
@@ -1412,33 +1442,43 @@ parser_parse_block(Token_Stack_Iter *iter, const char *path, utf8_string code)
 static void
 parser_parse_elifs(Ast_Node *elifs, Token_Stack_Iter *iter, const char *path, utf8_string code)
 {
-	while (
-		iter->current->type != TOKEN_KEYWORD_ELSE &&
-		iter->current->type != TOKEN_KEYWORD_END &&
-		iter->current->type != TOKEN_EOF
-	) {
-		stack_iter_accept(iter, TOKEN_KEYWORD_ELIF, path, code);
-		Ast_Node *cond = parser_parse_expr(0, iter, path, code);
-		stack_iter_next(iter);
-		stack_iter_accept(iter, TOKEN_KEYWORD_THEN, path, code);
-		Ast_Node *body = parser_parse_block(iter, path, code);
+	stack_iter_accept(iter, TOKEN_KEYWORD_ELIF, path, code);
+	Ast_Node *cond = parser_parse_expr(0, iter, path, code);
+	stack_iter_next(iter);
+	stack_iter_accept(iter, TOKEN_KEYWORD_THEN, path, code);
+	Ast_Node *body = parser_parse_block(iter, path, code,
+		BLOCK_END_KEYWORD_END |
+		BLOCK_END_KEYWORD_ELIF | BLOCK_END_KEYWORD_ELSE
+	);
+	
+	ast_node_block_push_back(elifs, AST_NODE_NEW(
+		AST_CONDITION, COND_ELIF, cond, body, NULL, NULL
+	));
 
-		if ((stack_iter_peek(iter)->type != TOKEN_KEYWORD_ELSE &&
-			  stack_iter_peek(iter)->type != TOKEN_KEYWORD_END &&
-			  stack_iter_peek(iter)->type != TOKEN_EOF))
-			  stack_iter_accept(iter, TOKEN_KEYWORD_END, path, code);
+	switch (iter->current->type) {
+		case TOKEN_KEYWORD_ELSE: /* FALL THROUGH */
+		case TOKEN_KEYWORD_END:
+			break;
 		
-		ast_node_block_push_back(elifs, AST_NODE_NEW(
-			AST_CONDITION, COND_ELIF, cond, body, NULL, NULL
-		));
+		case TOKEN_KEYWORD_ELIF:
+			parser_parse_elifs(elifs, iter, path, code);
+			break;
+
+		default:
+			error_code_fmt(
+				"Ожидалось завершение цепочки выражений 'ежели'"
+				" С помощью 'конец' или 'иначе', а полученно: '%s'",
+				(Err_Info) { path, code, iter->current->line, iter->current->colm },
+				Token_Names[iter->current->type]
+			);
 	}
+	
 }
 
-static void
-parser_parse_else(Ast_Node **else_, Token_Stack_Iter *iter, const char *path, utf8_string code)
+static void parser_parse_else(Ast_Node **else_, Token_Stack_Iter *iter, const char *path, utf8_string code)
 {
 	stack_iter_accept(iter, TOKEN_KEYWORD_ELSE, path, code);
-	Ast_Node *elbody = parser_parse_block(iter, path, code);
+	Ast_Node *elbody = parser_parse_block(iter, path, code, BLOCK_END_KEYWORD_END);
 	*else_ = AST_NODE_NEW(AST_CONDITION, COND_ELSE, NULL, elbody, NULL, NULL);
 }
 
@@ -1450,22 +1490,24 @@ parser_parse_if(Token_Stack_Iter *iter, const char *path, utf8_string code)
 	stack_iter_next(iter);
 
 	stack_iter_accept(iter, TOKEN_KEYWORD_THEN, path, code);
-	Ast_Node *body = parser_parse_block(iter, path, code);
+	Ast_Node *body = parser_parse_block(iter, path, code, 
+		BLOCK_END_KEYWORD_END |
+		BLOCK_END_KEYWORD_ELIF | BLOCK_END_KEYWORD_ELSE
+	);
 
 	Ast_Node *else_ = NULL;
 	Ast_Node *elifs = AST_NODE_NEW(AST_BLOCK, 0);
 	ast_node_block(elifs, 1);
 
-	switch (stack_iter_peek(iter)->type) {
+
+	switch (iter->current->type) {
 		case TOKEN_KEYWORD_ELIF:
-			stack_iter_accept(iter, TOKEN_KEYWORD_END, path, code);
 			parser_parse_elifs(elifs, iter, path, code);
-			stack_iter_accept(iter, TOKEN_KEYWORD_END, path, code);
 			if (iter->current->type == TOKEN_KEYWORD_ELSE)
 				parser_parse_else(&else_, iter, path, code); 
 			break;
+
 		case TOKEN_KEYWORD_ELSE:
-			stack_iter_accept(iter, TOKEN_KEYWORD_END, path, code);
 			parser_parse_else(&else_, iter, path, code); 
 			break;
 
@@ -1485,7 +1527,7 @@ parser_parse_while(Token_Stack_Iter *iter, const char *path, utf8_string code)
 	stack_iter_next(iter);	
 	
 	stack_iter_accept(iter, TOKEN_KEYWORD_THEN, path, code);
-	Ast_Node *body = parser_parse_block(iter, path, code);
+	Ast_Node *body = parser_parse_block(iter, path, code, BLOCK_END_KEYWORD_END);
 
 	return AST_NODE_NEW(AST_WHILE, cond, body);
 }
@@ -1505,7 +1547,7 @@ parser_parse_func(Token_Stack_Iter *iter, const char *path, utf8_string code)
 	Ast_Node *type = parser_parse_type(iter, path, code);
 	stack_iter_accept(iter, TOKEN_IDENTIFIER, path, code);
 
-	Ast_Node *body = parser_parse_block(iter, path, code);
+	Ast_Node *body = parser_parse_block(iter, path, code, BLOCK_END_KEYWORD_END);
 	
 	return AST_NODE_NEW(AST_FUN, id, type, args, body);
 }

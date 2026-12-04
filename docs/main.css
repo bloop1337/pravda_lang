@@ -1,19 +1,25 @@
 @font-face {
-	font-family: merriweather;
-	src: url(./fonts/merriweather.ttf);
+	font-family: ptserif;
+	src: url(./fonts/PTSerif-Regular.ttf);
 }
 
 @font-face {
-	font-family: dejavumono;
-	src: url(./fonts/dejavumono.ttf);
+	font-family: monaspace;
+	src: url(./fonts/monaspace.ttf);
+}
+
+@font-face {
+	font-family: opensans-bold;
+	src: url(./fonts/opensans-bold.ttf);
 }
 
 :root {
-	--primary-bg-color: #1a1a1a;
+	--primary-bg-color: #191a1a;
 	--secondary-bg-color: #181818;
-	--primary-fg-color: #e4e4e4;
+	--primary-fg-color: #c1beba;
 	--primary-hl-color: #5f87af;
 	--const-hl-color: #c0d6c0;
+	--const-link: #36c;
 }
 
 * {
@@ -26,30 +32,54 @@
 html {
 	background: var(--primary-bg-color);
 	color: var(--primary-fg-color);
-	font-family: merriweather; 
-	font-size: small;
+	font-family: pt-serif; 
 }
 
 header {
-	display: flex;
-	justify-content: space-between;
+	display: block;
 	padding: 10px 0 10px 0;
 	background: var(--secondary-bg-color);
 	margin-bottom: 20px;
 }
 
+.links {
+	padding-left: 20px;
+	padding-right: 20px;
+	display: flex;
+	justify-content: space-between;
+}
+
 a {
-	color: var(--primary-fg-color);
+	color: var(--primary-hl-color, #36c);	
 	text-decoration: underline;
 }
 
-h2 {
+h1, h2, h3, h4, h5, h6 {
 	margin-top: 15px;
+	font-family: opensans-bold;
+	text-transform: uppercase;
+	font-size: 1.1em;
+	margin-top: 3em;
+	margin-bottom: 1.0em;
+
+}
+
+h1 {
+	font-family: pt-serif;
+	font-size: 2em;
+	margin-bottom: 0em;
+	margin-top: 0em;
 }
 
 body {
 	padding-left: 60px;
 	padding-right: 60px;
+}
+
+p, a {
+	hyphens: auto;
+	line-height: 1.5em;
+	font-size: 1.125rem;
 }
 
 code, figcaption {
@@ -58,8 +88,10 @@ code, figcaption {
 	counter-reset: line;
 	background: var(--secondary-bg-color);
 	padding: 0 10px 0 10px;
-	font-family: dejavumono;
+	font-family: monaspace;
+	font-size: 1em;
 }
+
 figcaption {
 	color: #888;
 }
@@ -90,7 +122,7 @@ figcaption {
 	color: var(--const-hl-color)
 }
 
-pre, code, header {
+pre, code, header, .table {
 	max-width: 100%;
 	overflow-x: auto;
 }
@@ -100,8 +132,8 @@ pre, code, header {
 		font-size: 16px;
 		padding: 4px; 6px;
 	}
-	header {
-		gap: 3px;
+	.links  {
+		gap: 5px;
 	}
 	.content {
 		display: block;
@@ -109,4 +141,25 @@ pre, code, header {
 	.pravda_code{
 		margin-top: 10px;
 	}
+}
+
+table {
+	width: 100%;
+	border-collapse: collapse;
+	border: 1px solid #c4c4c4;
+}
+
+tr, td {
+	border: 1px solid #4c4c4c;
+	text-align: center;
+	padding: 4px;
+}
+
+.big-letter::first-letter {
+	float: left;
+	font-size: 60px;
+	line-height: 50px;
+	padding-top: 4px;
+	padding-right: 8px;
+	padding-left: 3px;
 }
