@@ -1101,7 +1101,7 @@ is_operator(Token_Type type)
 }
 
 static Ast_Node *
-new_node_from_operator(Ast_Node *lhs, struct Ast_Node *rhs, Token_Type op)
+new_node_from_operator(Ast_Node *lhs, Ast_Node *rhs, Token_Type op)
 {
 	switch (op) {
 	case TOKEN_PLUS:
