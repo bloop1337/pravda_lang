@@ -11,6 +11,25 @@
 #define AST_NODE_NEW(tag, ...)                                                 \
 	ast_node_new((Ast_Node){tag, {.tag = (struct tag){__VA_ARGS__}}})
 
+#define MAX(x, y) (((x) > (y)) ? (x) : (y))
+
+#define DA_REALLOC(arr, new_capc)                                              \
+	do {                                                                       \
+		void *temp = realloc(arr.data, sizeof(arr.data) * new_capc);           \
+		if (!temp)                                                             \
+			break;                                                             \
+		arr.data = temp;                                                       \
+		arr.capc = new_capc;                                                   \
+	} while (0)
+
+#define DA_PUSH_BACK(arr, elem)                                                \
+	do {                                                                       \
+		if (arr.size == arr.capc)                                              \
+			DA_REALLOC(arr, MAX(1, arr.capc * 2));                             \
+		arr.size += 1;                                                         \
+		arr.data[arr.size - 1] = (elem);                                       \
+	} while (0)
+
 /* enums */
 typedef enum {
 	TOKEN_KEYWORD_FN,	  /* фн       */
@@ -228,6 +247,21 @@ struct Ast_Node {
 	} as;
 };
 
+typedef struct Scope Scope;
+
+typedef struct {
+	owned_utf8_string name;
+	Var_Type type;
+} Scope_Variable;
+
+struct Scope {
+	Scope *parent;
+
+	Scope_Variable *data;
+	size_t size;
+	size_t capc;
+};
+
 /*functions decl*/
 static char *read_file(const char *name);
 static int is_file(const char *path);
@@ -242,15 +276,17 @@ static Token_Stack_Iter stack_iter(Token_Stack *stack);
 static int stack_iter_has_next(Token_Stack_Iter *iter);
 static void stack_iter_next(Token_Stack_Iter *iter);
 static Code_Token *stack_iter_peek(Token_Stack_Iter *iter);
-static void stack_iter_check(Token_Stack_Iter *iter, Token_Type type,
-							 const char *path, utf8_string code);
-static void stack_iter_accept(Token_Stack_Iter *iter, Token_Type type,
-							  const char *path, utf8_string code);
+static void stack_iter_check(
+	Token_Stack_Iter *iter, Token_Type type, const char *path, utf8_string code
+);
+static void stack_iter_accept(
+	Token_Stack_Iter *iter, Token_Type type, const char *path, utf8_string code
+);
 
 static unsigned int is_keyword(const char *s);
 static int is_ident_char(utf8_char ch);
-static void lexer_proc(Token_Stack *tokens, utf8_string code,
-					   const char *fpath);
+static void
+lexer_proc(Token_Stack *tokens, utf8_string code, const char *fpath);
 
 static void error_exit(const char *what, int error_code);
 static void error_code(const char *what, Err_Info info);
@@ -259,8 +295,8 @@ static void error_code_fmt(const char *what, Err_Info info, ...);
 static void print_token(Code_Token *token);
 
 static int is_operator(Token_Type type);
-static Ast_Node *new_node_from_operator(Ast_Node *lhs, Ast_Node *rhs,
-										Token_Type op);
+static Ast_Node *
+new_node_from_operator(Ast_Node *lhs, Ast_Node *rhs, Token_Type op);
 
 static Ast_Node *ast_node_new(Ast_Node node);
 static void ast_node_block(Ast_Node *root, size_t capacity);
@@ -268,51 +304,56 @@ static void ast_node_block_push_back(Ast_Node *root, Ast_Node *node);
 
 static void ast_node_print(Ast_Node *node, int level);
 
-static Ast_Node *parser_proc(Token_Stack *tokens, const char *path,
-							 utf8_string code);
+static Ast_Node *
+parser_proc(Token_Stack *tokens, const char *path, utf8_string code);
 
-static Ast_Node *parser_parse_let(Token_Stack_Iter *iter, const char *path,
-								  utf8_string code);
-static Ast_Node *parser_parse_ret(Token_Stack_Iter *iter, const char *path,
-								  utf8_string code);
+static Ast_Node *
+parser_parse_let(Token_Stack_Iter *iter, const char *path, utf8_string code);
+static Ast_Node *
+parser_parse_ret(Token_Stack_Iter *iter, const char *path, utf8_string code);
 
-static Ast_Node *parser_parse_reassing(Token_Stack_Iter *iter, const char *path,
-									   utf8_string code);
-static Ast_Node *parser_parse_id(Token_Stack_Iter *iter, const char *path,
-								 utf8_string code);
-static Ast_Node *parser_parse_val(Token_Stack_Iter *iter, const char *path,
-								  utf8_string code);
+static Ast_Node *parser_parse_reassing(
+	Token_Stack_Iter *iter, const char *path, utf8_string code
+);
+static Ast_Node *
+parser_parse_id(Token_Stack_Iter *iter, const char *path, utf8_string code);
+static Ast_Node *
+parser_parse_val(Token_Stack_Iter *iter, const char *path, utf8_string code);
 
-static Ast_Node *parser_parse_type(Token_Stack_Iter *iter, const char *path,
-								   utf8_string code);
-static Ast_Node *parser_parse_expr(int min_bp, Token_Stack_Iter *iter,
-								   const char *path, utf8_string code);
-static Ast_Node *parser_parse_str(Token_Stack_Iter *iter, const char *path,
-								  utf8_string code);
+static Ast_Node *
+parser_parse_type(Token_Stack_Iter *iter, const char *path, utf8_string code);
+static Ast_Node *parser_parse_expr(
+	int min_bp, Token_Stack_Iter *iter, const char *path, utf8_string code
+);
+static Ast_Node *
+parser_parse_str(Token_Stack_Iter *iter, const char *path, utf8_string code);
 
-static Ast_Node *parser_parse_args(Token_Stack_Iter *iter, const char *path,
-								   utf8_string code);
+static Ast_Node *
+parser_parse_args(Token_Stack_Iter *iter, const char *path, utf8_string code);
 
-static Ast_Node *parser_parse_while(Token_Stack_Iter *iter, const char *path,
-									utf8_string code);
-static Ast_Node *parser_parse_if(Token_Stack_Iter *iter, const char *path,
-								 utf8_string code);
-static Ast_Node *parser_parse_fcall(Token_Stack_Iter *iter, const char *path,
-									utf8_string code);
-static Ast_Node *parser_parse_func(Token_Stack_Iter *iter, const char *path,
-								   utf8_string code);
-static Ast_Node *parser_parse_fargs(Token_Stack_Iter *iter, const char *path,
-									utf8_string code);
+static Ast_Node *
+parser_parse_while(Token_Stack_Iter *iter, const char *path, utf8_string code);
+static Ast_Node *
+parser_parse_if(Token_Stack_Iter *iter, const char *path, utf8_string code);
+static Ast_Node *
+parser_parse_fcall(Token_Stack_Iter *iter, const char *path, utf8_string code);
+static Ast_Node *
+parser_parse_func(Token_Stack_Iter *iter, const char *path, utf8_string code);
+static Ast_Node *
+parser_parse_fargs(Token_Stack_Iter *iter, const char *path, utf8_string code);
 
 static bool is_end_of_block(Token_Type type, Block_End_Keyword keywords);
-static Ast_Node *parser_parse_block(Token_Stack_Iter *iter, const char *path,
-									utf8_string code,
-									Block_End_Keyword end_keywords);
+static Ast_Node *parser_parse_block(
+	Token_Stack_Iter *iter, const char *path, utf8_string code,
+	Block_End_Keyword end_keywords
+);
 
-static void parser_parse_else(Ast_Node **else_, Token_Stack_Iter *iter,
-							  const char *path, utf8_string code);
-static void parser_parse_elifs(Ast_Node *elifs, Token_Stack_Iter *iter,
-							   const char *path, utf8_string code);
+static void parser_parse_else(
+	Ast_Node **else_, Token_Stack_Iter *iter, const char *path, utf8_string code
+);
+static void parser_parse_elifs(
+	Ast_Node *elifs, Token_Stack_Iter *iter, const char *path, utf8_string code
+);
 
 static void ast_node_free(Ast_Node *node);
 
@@ -455,8 +496,9 @@ stack_iter_peek(Token_Stack_Iter *iter)
 }
 
 static void
-stack_iter_check(Token_Stack_Iter *iter, Token_Type type, const char *path,
-				 utf8_string code)
+stack_iter_check(
+	Token_Stack_Iter *iter, Token_Type type, const char *path, utf8_string code
+)
 {
 	if (iter->current->type == type)
 		return;
@@ -464,12 +506,14 @@ stack_iter_check(Token_Stack_Iter *iter, Token_Type type, const char *path,
 	error_code_fmt(
 		"Неожиданный токен: '%s'! Возможен токен: '%s'",
 		(Err_Info){path, code, iter->current->line, iter->current->colm},
-		Token_Names[iter->current->type], Token_Names[type]);
+		Token_Names[iter->current->type], Token_Names[type]
+	);
 }
 
 static void
-stack_iter_accept(Token_Stack_Iter *iter, Token_Type type, const char *path,
-				  utf8_string code)
+stack_iter_accept(
+	Token_Stack_Iter *iter, Token_Type type, const char *path, utf8_string code
+)
 {
 	if (iter->current->type == type) {
 		stack_iter_next(iter);
@@ -479,7 +523,8 @@ stack_iter_accept(Token_Stack_Iter *iter, Token_Type type, const char *path,
 	error_code_fmt(
 		"Неожиданный токен: '%s'! Возможен токен: '%s'",
 		(Err_Info){path, code, iter->current->line, iter->current->colm},
-		Token_Names[iter->current->type], Token_Names[type]);
+		Token_Names[iter->current->type], Token_Names[type]
+	);
 }
 
 /* Возвращает номер Token_Type если это ключевое слово. Иначе -1 */
@@ -508,10 +553,12 @@ is_ident_char(utf8_char ch)
 static Code_Token
 create_token(Token_Type type, int line, int colm)
 {
-	return (Code_Token){.content = empty_owned_string(),
-						.type = type,
-						.line = line,
-						.colm = colm};
+	return (Code_Token){
+		.content = empty_owned_string(),
+		.type = type,
+		.line = line,
+		.colm = colm
+	};
 }
 
 static Code_Line
@@ -543,29 +590,36 @@ code_line(utf8_string code, int line)
 		end_index += ch.byte_len;
 	}
 	return (Code_Line){
-		slice_utf8_string(code, start_index, end_index - start_index), tabs};
+		slice_utf8_string(code, start_index, end_index - start_index), tabs
+	};
 }
 
 static void
 error_exit(const char *what, int exit_code)
 {
-	fprintf(stderr, "\x1B[%imошибка:\x1B[%im \x1B[%im%s\x1B[%im\n", 31, 0, 1,
-			what, 0);
+	fprintf(
+		stderr, "\x1B[%imошибка:\x1B[%im \x1B[%im%s\x1B[%im\n", 31, 0, 1, what,
+		0
+	);
 	exit(exit_code);
 }
 
 static void
 error_code(const char *what, Err_Info info)
 {
-	fprintf(stderr,
-			"\x1B[%im%s:%zu:%zu \x1B[%imошибка:\x1B[%im "
-			"\x1B[%im%s\x1B[%im\n|\n",
-			1, info.path, info.line, info.colm, 31, 0, 1, what, 0);
+	fprintf(
+		stderr,
+		"\x1B[%im%s:%zu:%zu \x1B[%imошибка:\x1B[%im "
+		"\x1B[%im%s\x1B[%im\n|\n",
+		1, info.path, info.line, info.colm, 31, 0, 1, what, 0
+	);
 
 	Code_Line problem_code = code_line(info.code, info.line);
 
-	fprintf(stderr, "| %*zu: %.*s\n", 6, info.line,
-			(int)problem_code.str.byte_len, problem_code.str.str);
+	fprintf(
+		stderr, "| %*zu: %.*s\n", 6, info.line, (int)problem_code.str.byte_len,
+		problem_code.str.str
+	);
 	fprintf(stderr, "| %*s\n", 6 + (int)info.colm + 2 - problem_code.tabs, "^");
 
 	exit(1);
@@ -603,12 +657,14 @@ lexer_proc(Token_Stack *stack, utf8_string code, const char *fpath)
 	while ((ch = next_utf8_char(&iter)).byte_len > 0) {
 		switch (unicode_code_point(ch)) {
 		case '(': // (
-			stack_push(stack,
-					   create_token(TOKEN_LEFT_BRACKET, line, character));
+			stack_push(
+				stack, create_token(TOKEN_LEFT_BRACKET, line, character)
+			);
 			break;
 		case ')': // )
-			stack_push(stack,
-					   create_token(TOKEN_RIGHT_BRACKET, line, character));
+			stack_push(
+				stack, create_token(TOKEN_RIGHT_BRACKET, line, character)
+			);
 			break;
 		case ';': // ;
 			stack_push(stack, create_token(TOKEN_SEMICOLON, line, character));
@@ -657,8 +713,9 @@ lexer_proc(Token_Stack *stack, utf8_string code, const char *fpath)
 			if (unicode_code_point(peek_utf8_char(&iter)) == '=') {
 				ch = next_utf8_char(&iter); // in 2 =
 				character++;
-				stack_push(stack,
-						   create_token(TOKEN_GREATER_OR_EQ, line, character));
+				stack_push(
+					stack, create_token(TOKEN_GREATER_OR_EQ, line, character)
+				);
 				break;
 			}
 			stack_push(stack, create_token(TOKEN_GREATER, line, character));
@@ -667,8 +724,9 @@ lexer_proc(Token_Stack *stack, utf8_string code, const char *fpath)
 			if (unicode_code_point(peek_utf8_char(&iter)) == '=') {
 				ch = next_utf8_char(&iter); // in 2 =
 				character++;
-				stack_push(stack,
-						   create_token(TOKEN_LESS_OR_EQ, line, character));
+				stack_push(
+					stack, create_token(TOKEN_LESS_OR_EQ, line, character)
+				);
 				break;
 			}
 			stack_push(stack, create_token(TOKEN_LESS, line, character));
@@ -677,9 +735,13 @@ lexer_proc(Token_Stack *stack, utf8_string code, const char *fpath)
 		{
 			utf8_char next = peek_utf8_char(&iter);
 			if (unicode_code_point(next) == '"') {
-				stack_push(stack, create_token(TOKEN_STRING, line,
-											   character)); // EMPTY STR
-				ch = next_utf8_char(&iter);					// TAKE "
+				stack_push(
+					stack, create_token(
+							   TOKEN_STRING, line,
+							   character
+						   )
+				);							// EMPTY STR
+				ch = next_utf8_char(&iter); // TAKE "
 				character++;
 				break;
 			}
@@ -691,10 +753,14 @@ lexer_proc(Token_Stack *stack, utf8_string code, const char *fpath)
 				character++;
 				owned_string_push_back(&str, ch);
 			}
-			stack_push(stack, (Code_Token){.content = str,
-										   .type = TOKEN_STRING,
-										   .line = line,
-										   .colm = character});
+			stack_push(
+				stack, (Code_Token){
+						   .content = str,
+						   .type = TOKEN_STRING,
+						   .line = line,
+						   .colm = character
+					   }
+			);
 			ch = next_utf8_char(&iter); // TAKE "
 			character++;
 			break;
@@ -725,29 +791,40 @@ lexer_proc(Token_Stack *stack, utf8_string code, const char *fpath)
 					// ненравится? мне тоже,
 					// можешь переделать. пул реквест приму.
 					if (strcmp(str.str, "истина") == 0) {
-						stack_push(stack, create_token(TOKEN_BOOL_TRUE, line,
-													   character));
+						stack_push(
+							stack,
+							create_token(TOKEN_BOOL_TRUE, line, character)
+						);
 						free_owned_utf8_string(&str);
 						break;
 					}
 					if (strcmp(str.str, "ложь") == 0) {
-						stack_push(stack, create_token(TOKEN_BOOL_FALSE, line,
-													   character));
+						stack_push(
+							stack,
+							create_token(TOKEN_BOOL_FALSE, line, character)
+						);
 						free_owned_utf8_string(&str);
 						break;
 					}
 					/* воспринимаем как идентификатор */
-					stack_push(stack, (Code_Token){.content = str,
-												   .type = TOKEN_IDENTIFIER,
-												   .line = line,
-												   .colm = character});
+					stack_push(
+						stack, (Code_Token){
+								   .content = str,
+								   .type = TOKEN_IDENTIFIER,
+								   .line = line,
+								   .colm = character
+							   }
+					);
 				} else {
 					/* воспринимаем как ключ. слово*/
-					stack_push(stack,
-							   (Code_Token){.content = str,
-											.type = (Token_Type)keyword_type,
-											.line = line,
-											.colm = character});
+					stack_push(
+						stack, (Code_Token){
+								   .content = str,
+								   .type = (Token_Type)keyword_type,
+								   .line = line,
+								   .colm = character
+							   }
+					);
 				}
 
 				break;
@@ -764,14 +841,19 @@ lexer_proc(Token_Stack *stack, utf8_string code, const char *fpath)
 					character++;
 				}
 
-				stack_push(stack, (Code_Token){.content = str,
-											   .type = TOKEN_INT,
-											   .line = line,
-											   .colm = character});
+				stack_push(
+					stack, (Code_Token){
+							   .content = str,
+							   .type = TOKEN_INT,
+							   .line = line,
+							   .colm = character
+						   }
+				);
 				break;
 			}
-			error_code("Неизвестный символ",
-					   (Err_Info){fpath, code, line, character});
+			error_code(
+				"Неизвестный символ", (Err_Info){fpath, code, line, character}
+			);
 			break;
 		}
 		character += 1;
@@ -815,16 +897,20 @@ print_help_and_exit()
 	printf("прк - Правда Компилятор.\n");
 	printf("Компилятор для языка программирования 'правда'\n");
 	printf("Использование: прк <файл>\n\n");
-	printf("Это свободное программное обеспечение, вы можете смотреть, "
-		   "изменять код.\n");
+	printf(
+		"Это свободное программное обеспечение, вы можете смотреть, "
+		"изменять код.\n"
+	);
 	exit(1);
 }
 
 static void
 print_token(Code_Token *token)
 {
-	printf("Токен{тип = '%s', содержание = '%s'};\n", Token_Names[token->type],
-		   token->content.str);
+	printf(
+		"Токен{тип = '%s', содержание = '%s'};\n", Token_Names[token->type],
+		token->content.str
+	);
 }
 
 static void
@@ -837,8 +923,9 @@ ast_node_print(Ast_Node *node, int level)
 	switch (node->kind) {
 	case AST_BLOCK: {
 		struct AST_BLOCK data = node->as.AST_BLOCK;
+		printf("%*sблок:\n", level * 4, " ");
 		for (size_t i = 0; i < data.size; ++i)
-			ast_node_print(data.block[i], level);
+			ast_node_print(data.block[i], level + 1);
 		break;
 	}
 	case AST_NUMBER: {
@@ -862,11 +949,15 @@ ast_node_print(Ast_Node *node, int level)
 		struct AST_VAR_DEF data = node->as.AST_VAR_DEF;
 		struct AST_TYPE type = data.type->as.AST_TYPE;
 		if (type.type != TYPE_CUSTOM) {
-			printf("%*sпеременная(%s): %s\n", level * 4, " ",
-				   Type_Names[type.type], data.id.str);
+			printf(
+				"%*sпеременная(%s): %s\n", level * 4, " ",
+				Type_Names[type.type], data.id.str
+			);
 		} else {
-			printf("%*sпеременная(%s(%s)): %s\n", level * 4, " ",
-				   Type_Names[type.type], type.id.str, data.id.str);
+			printf(
+				"%*sпеременная(%s(%s)): %s\n", level * 4, " ",
+				Type_Names[type.type], type.id.str, data.id.str
+			);
 		}
 		printf("%*sзначение: \n", (level + 1) * 4, " ");
 		if (data.value == NULL) {
@@ -885,8 +976,9 @@ ast_node_print(Ast_Node *node, int level)
 	case AST_STRING: {
 		struct AST_STRING data = node->as.AST_STRING;
 		if (data.value.str != NULL) {
-			printf("%*sстрковый литерал: '%s'\n", level * 4, " ",
-				   data.value.str);
+			printf(
+				"%*sстрковый литерал: '%s'\n", level * 4, " ", data.value.str
+			);
 		} else {
 			printf("%*sнуль\n", level * 4, " ");
 		}
@@ -924,8 +1016,9 @@ ast_node_print(Ast_Node *node, int level)
 
 		for (size_t i = 0; i < args.size; ++i) {
 			struct AST_FUN_VAR var = args.block[i]->as.AST_FUN_VAR;
-			printf("%s: %s, ", var.id.str,
-				   Type_Names[var.type->as.AST_TYPE.type]);
+			printf(
+				"%s: %s, ", var.id.str, Type_Names[var.type->as.AST_TYPE.type]
+			);
 		}
 		printf("): %s\n", Type_Names[data.type->as.AST_TYPE.type]);
 		printf("%*sтело:\n", (1 + level) * 4, " ");
@@ -954,8 +1047,9 @@ ast_node_print(Ast_Node *node, int level)
 
 	case AST_CONDITION: {
 		struct AST_CONDITION data = node->as.AST_CONDITION;
-		printf("%*sусловный блок(%s):\n", level * 4, " ",
-			   Cond_Names[data.kind]);
+		printf(
+			"%*sусловный блок(%s):\n", level * 4, " ", Cond_Names[data.kind]
+		);
 		printf("%*sусловие:\n", (1 + level) * 4, " ");
 		ast_node_print(data.cond, level + 2);
 		printf("%*sтело:\n", (1 + level) * 4, " ");
@@ -995,9 +1089,10 @@ static void
 ast_node_block_push_back(Ast_Node *block, Ast_Node *node)
 {
 	if (block->as.AST_BLOCK.capc <= block->as.AST_BLOCK.size) {
-		Ast_Node **tmp =
-			realloc(block->as.AST_BLOCK.block,
-					block->as.AST_BLOCK.capc * sizeof(Ast_Node) * 2);
+		Ast_Node **tmp = realloc(
+			block->as.AST_BLOCK.block,
+			block->as.AST_BLOCK.capc * sizeof(Ast_Node) * 2
+		);
 		if (!tmp)
 			return;
 		block->as.AST_BLOCK.block = tmp;
@@ -1010,83 +1105,8 @@ ast_node_block_push_back(Ast_Node *block, Ast_Node *node)
 static Ast_Node *
 parser_proc(Token_Stack *tokens, const char *path, utf8_string code)
 {
-	Ast_Node *root = AST_NODE_NEW(AST_BLOCK, 0);
-	ast_node_block(root, tokens->size);
-
 	Token_Stack_Iter iter = stack_iter(tokens);
-
-	while (stack_iter_has_next(&iter)) {
-		switch (iter.current->type) {
-		case TOKEN_KEYWORD_LET:
-			ast_node_block_push_back(root, parser_parse_let(&iter, path, code));
-			stack_iter_next(&iter);
-			stack_iter_accept(&iter, TOKEN_SEMICOLON, path, code);
-			break;
-		case TOKEN_INT:
-			ast_node_block_push_back(root,
-									 parser_parse_expr(0, &iter, path, code));
-			stack_iter_next(&iter);
-			stack_iter_accept(&iter, TOKEN_SEMICOLON, path, code);
-			break;
-		case TOKEN_KEYWORD_RETURN:
-			ast_node_block_push_back(root, parser_parse_ret(&iter, path, code));
-			stack_iter_next(&iter);
-			stack_iter_accept(&iter, TOKEN_SEMICOLON, path, code);
-			break;
-		case TOKEN_IDENTIFIER:
-			ast_node_block_push_back(root, parser_parse_id(&iter, path, code));
-			stack_iter_next(&iter);
-			stack_iter_accept(&iter, TOKEN_SEMICOLON, path, code);
-			break;
-		case TOKEN_KEYWORD_FN:
-			ast_node_block_push_back(root,
-									 parser_parse_func(&iter, path, code));
-			stack_iter_accept(&iter, TOKEN_KEYWORD_END, path, code);
-			break;
-		case TOKEN_KEYWORD_WHILE:
-			ast_node_block_push_back(root,
-									 parser_parse_while(&iter, path, code));
-			stack_iter_accept(&iter, TOKEN_KEYWORD_END, path, code);
-			break;
-		case TOKEN_KEYWORD_IF:
-			ast_node_block_push_back(root, parser_parse_if(&iter, path, code));
-			stack_iter_accept(&iter, TOKEN_KEYWORD_END, path, code);
-			break;
-
-		// ERRORS
-		case TOKEN_KEYWORD_ELIF:
-			error_code_fmt(
-				"Токен '%s' не может быть использыван "
-				"без предварительного если.",
-				(Err_Info){path, code, iter.current->line, iter.current->colm},
-				Token_Names[iter.current->type]);
-			break;
-
-		case TOKEN_KEYWORD_ELSE:
-			error_code_fmt(
-				"Токен '%s' не может быть использыван "
-				"без предварительного если.",
-				(Err_Info){path, code, iter.current->line, iter.current->colm},
-				Token_Names[iter.current->type]);
-			break;
-
-		case TOKEN_KEYWORD_THEN:
-			error_code_fmt(
-				"Токен '%s' не может быть использыван в "
-				"данном контексте.",
-				(Err_Info){path, code, iter.current->line, iter.current->colm},
-				Token_Names[iter.current->type]);
-			break;
-
-		default:
-			error_code_fmt(
-				"Одиночный токен: '%s'",
-				(Err_Info){path, code, iter.current->line, iter.current->colm},
-				Token_Names[iter.current->type]);
-			break;
-		}
-	}
-	return root;
+	return parser_parse_block(&iter, path, code, 0);
 }
 
 static int
@@ -1206,8 +1226,9 @@ r_binding_power(Token_Type type)
 
 /* Pratt (pratt) parsing */
 static Ast_Node *
-parser_parse_expr(int min_bp, Token_Stack_Iter *iter, const char *path,
-				  utf8_string code)
+parser_parse_expr(
+	int min_bp, Token_Stack_Iter *iter, const char *path, utf8_string code
+)
 {
 
 	Ast_Node *lhs = NULL;
@@ -1228,12 +1249,14 @@ parser_parse_expr(int min_bp, Token_Stack_Iter *iter, const char *path,
 	case TOKEN_BOOL_FALSE: /* FALL THROUGH*/
 	case TOKEN_BOOL_TRUE:
 		lhs = AST_NODE_NEW(
-			AST_BOOLEAN, iter->current->type == TOKEN_BOOL_TRUE ? true : false);
+			AST_BOOLEAN, iter->current->type == TOKEN_BOOL_TRUE ? true : false
+		);
 		break;
 	default:
 		error_code(
 			"Неправильное выражение.",
-			(Err_Info){path, code, iter->current->line, iter->current->colm});
+			(Err_Info){path, code, iter->current->line, iter->current->colm}
+		);
 		break;
 	}
 
@@ -1343,12 +1366,14 @@ parser_parse_let(Token_Stack_Iter *iter, const char *path, utf8_string code)
 		error_code_fmt(
 			"Переменная не может иметь тип: %s",
 			(Err_Info){path, code, iter->current->line, iter->current->colm},
-			Type_Names[type]);
+			Type_Names[type]
+		);
 		break;
 	default:
 		error_code(
 			"Не реализованно",
-			(Err_Info){path, code, iter->current->line, iter->current->colm});
+			(Err_Info){path, code, iter->current->line, iter->current->colm}
+		);
 		break;
 	}
 
@@ -1356,8 +1381,9 @@ parser_parse_let(Token_Stack_Iter *iter, const char *path, utf8_string code)
 }
 
 static Ast_Node *
-parser_parse_reassing(Token_Stack_Iter *iter, const char *path,
-					  utf8_string code)
+parser_parse_reassing(
+	Token_Stack_Iter *iter, const char *path, utf8_string code
+)
 {
 	stack_iter_check(iter, TOKEN_IDENTIFIER, path, code);
 	owned_utf8_string id = iter->current->content;
@@ -1397,7 +1423,8 @@ parser_parse_val(Token_Stack_Iter *iter, const char *path, utf8_string code)
 		error_code_fmt(
 			"Невозможно вывести тип из: '%s'",
 			(Err_Info){path, code, iter->current->line, iter->current->colm},
-			Token_Names[iter->current->type]);
+			Token_Names[iter->current->type]
+		);
 		return NULL;
 	}
 }
@@ -1475,14 +1502,19 @@ is_end_of_block(Token_Type type, Block_End_Keyword keywords)
 	case TOKEN_KEYWORD_ELSE:
 		return keywords & BLOCK_END_KEYWORD_ELSE;
 
+	case TOKEN_EOF:
+		return 1;
+
 	default:
 		return 0;
 	}
 }
 
 static Ast_Node *
-parser_parse_block(Token_Stack_Iter *iter, const char *path, utf8_string code,
-				   Block_End_Keyword end_keywords)
+parser_parse_block(
+	Token_Stack_Iter *iter, const char *path, utf8_string code,
+	Block_End_Keyword end_keywords
+)
 {
 	Ast_Node *block = AST_NODE_NEW(AST_BLOCK, 0);
 	ast_node_block(block, 1);
@@ -1509,21 +1541,44 @@ parser_parse_block(Token_Stack_Iter *iter, const char *path, utf8_string code,
 			break;
 		}
 		case TOKEN_KEYWORD_WHILE: {
-			ast_node_block_push_back(block,
-									 parser_parse_while(iter, path, code));
+			ast_node_block_push_back(
+				block, parser_parse_while(iter, path, code)
+			);
 			stack_iter_accept(iter, TOKEN_KEYWORD_END, path, code);
 			break;
 		}
+
+		case TOKEN_KEYWORD_FN: {
+			ast_node_block_push_back(
+				block, parser_parse_func(iter, path, code)
+			);
+			stack_iter_accept(iter, TOKEN_KEYWORD_END, path, code);
+			break;
+		}
+
+		case TOKEN_KEYWORD_THEN: {
+			stack_iter_next(iter);
+			ast_node_block_push_back(
+				block,
+				parser_parse_block(iter, path, code, BLOCK_END_KEYWORD_END)
+			);
+			stack_iter_accept(iter, TOKEN_KEYWORD_END, path, code);
+			break;
+		}
+
 		case TOKEN_KEYWORD_IF:
 			ast_node_block_push_back(block, parser_parse_if(iter, path, code));
 			stack_iter_accept(iter, TOKEN_KEYWORD_END, path, code);
 			break;
 
 		default: {
-			error_code_fmt("Неизвестный токен в блоке кода: %s",
-						   (Err_Info){path, code, iter->current->line,
-									  iter->current->colm},
-						   Token_Names[iter->current->type]);
+			error_code_fmt(
+				"Неизвестный токен в блоке кода: %s",
+				(Err_Info){
+					path, code, iter->current->line, iter->current->colm
+				},
+				Token_Names[iter->current->type]
+			);
 			break;
 		}
 		}
@@ -1532,20 +1587,22 @@ parser_parse_block(Token_Stack_Iter *iter, const char *path, utf8_string code,
 }
 
 static void
-parser_parse_elifs(Ast_Node *elifs, Token_Stack_Iter *iter, const char *path,
-				   utf8_string code)
+parser_parse_elifs(
+	Ast_Node *elifs, Token_Stack_Iter *iter, const char *path, utf8_string code
+)
 {
 	stack_iter_accept(iter, TOKEN_KEYWORD_ELIF, path, code);
 	Ast_Node *cond = parser_parse_expr(0, iter, path, code);
 	stack_iter_next(iter);
 	stack_iter_accept(iter, TOKEN_KEYWORD_THEN, path, code);
-	Ast_Node *body =
-		parser_parse_block(iter, path, code,
-						   BLOCK_END_KEYWORD_END | BLOCK_END_KEYWORD_ELIF |
-							   BLOCK_END_KEYWORD_ELSE);
+	Ast_Node *body = parser_parse_block(
+		iter, path, code,
+		BLOCK_END_KEYWORD_END | BLOCK_END_KEYWORD_ELIF | BLOCK_END_KEYWORD_ELSE
+	);
 
 	ast_node_block_push_back(
-		elifs, AST_NODE_NEW(AST_CONDITION, COND_ELIF, cond, body, NULL, NULL));
+		elifs, AST_NODE_NEW(AST_CONDITION, COND_ELIF, cond, body, NULL, NULL)
+	);
 
 	switch (iter->current->type) {
 	case TOKEN_KEYWORD_ELSE: /* FALL THROUGH */
@@ -1561,13 +1618,15 @@ parser_parse_elifs(Ast_Node *elifs, Token_Stack_Iter *iter, const char *path,
 			"Ожидалось завершение цепочки выражений 'ежели'"
 			" С помощью 'конец' или 'иначе', а полученно: '%s'",
 			(Err_Info){path, code, iter->current->line, iter->current->colm},
-			Token_Names[iter->current->type]);
+			Token_Names[iter->current->type]
+		);
 	}
 }
 
 static void
-parser_parse_else(Ast_Node **else_, Token_Stack_Iter *iter, const char *path,
-				  utf8_string code)
+parser_parse_else(
+	Ast_Node **else_, Token_Stack_Iter *iter, const char *path, utf8_string code
+)
 {
 	stack_iter_accept(iter, TOKEN_KEYWORD_ELSE, path, code);
 	Ast_Node *elbody =
@@ -1583,10 +1642,10 @@ parser_parse_if(Token_Stack_Iter *iter, const char *path, utf8_string code)
 	stack_iter_next(iter);
 
 	stack_iter_accept(iter, TOKEN_KEYWORD_THEN, path, code);
-	Ast_Node *body =
-		parser_parse_block(iter, path, code,
-						   BLOCK_END_KEYWORD_END | BLOCK_END_KEYWORD_ELIF |
-							   BLOCK_END_KEYWORD_ELSE);
+	Ast_Node *body = parser_parse_block(
+		iter, path, code,
+		BLOCK_END_KEYWORD_END | BLOCK_END_KEYWORD_ELIF | BLOCK_END_KEYWORD_ELSE
+	);
 
 	Ast_Node *else_ = NULL;
 	Ast_Node *elifs = AST_NODE_NEW(AST_BLOCK, 0);
@@ -1755,9 +1814,11 @@ main(int argc, char **argv)
 	for (int i = 1; i < argc; ++i) {
 		owned_utf8_string code = make_utf8_string_lossy(read_file(argv[i]));
 		if (code.str == NULL)
-			error_exit("Неудалось открыть файл , возможно, "
-					   "его не существует или это директория.",
-					   1);
+			error_exit(
+				"Неудалось открыть файл , возможно, "
+				"его не существует или это директория.",
+				1
+			);
 
 		printf("Код:\n%s\n", code.str);
 
