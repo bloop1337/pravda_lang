@@ -403,7 +403,7 @@ static const char *Operator_Names[] = {
 	[OP_DIV] = "деление",
 	[OP_AND] = "и",
 	[OP_OR] = "или",
-	[OP_EQ] = "сравнение",
+	[OP_EQ] = "эквивалент",
 	[OP_GREATER] = "больше",
 	[OP_LESS] = "меньше",
 	[OP_LESS_OR_EQ] = "меньше или равно",
@@ -986,7 +986,8 @@ ast_node_print(Ast_Node *node, int level)
 	case AST_RETURN: {
 		struct AST_RETURN data = node->as.AST_RETURN;
 		printf("%*sвозврат:\n", level * 4, " ");
-		ast_node_print(data.expr, level + 1);
+		if (data.expr != NULL)
+			ast_node_print(data.expr, level + 1);
 		break;
 	}
 	case AST_STRING: {
@@ -1070,8 +1071,11 @@ ast_node_print(Ast_Node *node, int level)
 		ast_node_print(data.cond, level + 2);
 		printf("%*sтело:\n", (1 + level) * 4, " ");
 		ast_node_print(data.body, level + 2);
-		ast_node_print(data.elifs, level + 1);
-		ast_node_print(data.else_, level + 1);
+
+		if (data.elifs != NULL)
+			ast_node_print(data.elifs, level + 1);
+		if (data.else_!= NULL)
+			ast_node_print(data.else_, level + 1);
 		break;
 	}
 	case AST_FUN_VAR: // обработанно в AST_FUN
@@ -1322,10 +1326,16 @@ parser_parse_str(Token_Stack_Iter *iter, const char *path, utf8_string code)
 static Ast_Node *
 parser_parse_ret(Token_Stack_Iter *iter, const char *path, utf8_string code)
 {
-	stack_iter_accept(iter, TOKEN_KEYWORD_RETURN, path, code);
+	Ast_Node *result = NULL;
+	stack_iter_check(iter, TOKEN_KEYWORD_RETURN, path, code);
+
+	if (stack_iter_peek(iter)->type != TOKEN_SEMICOLON) {
+		stack_iter_accept(iter, TOKEN_KEYWORD_RETURN, path, code);
+		result = parser_parse_expr(0, iter, path, code);
+	}
+
 	return AST_NODE_NEW(
-		AST_RETURN, iter->current->line, iter->current->colm,
-		parser_parse_expr(0, iter, path, code)
+		AST_RETURN, iter->current->line, iter->current->colm, result
 	);
 }
 
@@ -1947,7 +1957,7 @@ main(int argc, char **argv)
 		ast_node_print(ast, 0);
 
 		Scope *scope = analyze(ast, argv[i], as_utf8_string(&code));
-		
+
 		printf("\nпеременные:\n");
 		scope_print(scope, 0);
 
